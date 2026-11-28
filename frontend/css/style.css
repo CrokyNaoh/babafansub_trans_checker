@@ -135,15 +135,12 @@ body {
 }
 
 .info-name {
-    font-size: clamp(18px, 6px + 2.4vw, 32px);
-    font-weight: 700;
-    color: #ffffff;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 2px 12px rgba(0, 0, 0, 0.7);
+    position: relative;
+    isolation: isolate;
+    font-size: clamp(22px, 8px + 2.6vw, 38px);
+    font-weight: 900;
+    letter-spacing: 0.03em;
     padding: 10px 16px;
-    background: color-mix(in srgb, var(--accent-deep) 45%, transparent);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    border-radius: 6px;
     max-width: 100%;
     overflow-wrap: break-word;
     align-self: flex-start;
@@ -151,20 +148,63 @@ body {
     margin-bottom: 20px;
 }
 
+/* 标题文字：描边 + 投影放在内层 span 上，投影用 filter 才能连白边一起投 */
+.info-name-text {
+    /* 主题色字：同色细描边把笔画加粗（系统黑体最粗只有 Bold） */
+    color: var(--accent);
+    -webkit-text-stroke: 0.045em var(--accent);
+    /* 白色描边（约 2.5px）用 16 个方向的阴影叠成，画在字形外，不吃笔画 */
+    --outline: #ffffff;
+    text-shadow:
+        2.5px 0px 0 var(--outline), 2.31px 0.96px 0 var(--outline),
+        1.77px 1.77px 0 var(--outline), 0.96px 2.31px 0 var(--outline),
+        0px 2.5px 0 var(--outline), -0.96px 2.31px 0 var(--outline),
+        -1.77px 1.77px 0 var(--outline), -2.31px 0.96px 0 var(--outline),
+        -2.5px 0px 0 var(--outline), -2.31px -0.96px 0 var(--outline),
+        -1.77px -1.77px 0 var(--outline), -0.96px -2.31px 0 var(--outline),
+        0px -2.5px 0 var(--outline), 0.96px -2.31px 0 var(--outline),
+        1.77px -1.77px 0 var(--outline), 2.31px -0.96px 0 var(--outline);
+    /* 投影：一层略硬的偏移投影 + 一层柔和的散影 */
+    filter: drop-shadow(3px 4px 0 rgba(0, 0, 0, 0.55)) drop-shadow(1px 5px 8px rgba(0, 0, 0, 0.45));
+}
+
+/* 标题 / 简介的衬底：淡色 + 轻模糊，边缘渐隐，不留硬边框 */
+.info-name::before,
+.info-desc::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    -webkit-mask-image: radial-gradient(ellipse farthest-side, #000 45%, transparent 100%);
+    mask-image: radial-gradient(ellipse farthest-side, #000 45%, transparent 100%);
+}
+
+.info-name::before {
+    inset: -10px -28px;
+    background: color-mix(in srgb, var(--accent-deep) 34%, transparent);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+}
+
 .info-desc {
+    position: relative;
+    isolation: isolate;
     font-size: 16px;
-    color: rgba(255, 255, 255, 0.8);
+    color: rgba(255, 255, 255, 0.88);
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 1px 6px rgba(0, 0, 0, 0.6);
     font-style: italic;
     padding: 8px 14px;
-    background: color-mix(in srgb, var(--accent-deep) 32%, transparent);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
-    border-radius: 4px;
     align-self: flex-start;
     margin-left: 32px;
     margin-bottom: 16px;
     max-width: 360px;
+}
+
+.info-desc::before {
+    inset: -6px -22px;
+    background: color-mix(in srgb, var(--accent-deep) 26%, transparent);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
 }
 
 .info-desc:empty {
