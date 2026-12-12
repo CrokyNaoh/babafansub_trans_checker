@@ -9,3 +9,7 @@ venv/
 /logs/*
 /data/*.json
 /frontend/img/*
+# 网站图标随代码发布（其余 img 为各项目背景图，不入库）
+!/frontend/img/favicon-16.png
+!/frontend/img/favicon-32.png
+!/frontend/img/apple-touch-icon.png
