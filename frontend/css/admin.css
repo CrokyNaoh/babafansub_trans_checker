@@ -11,8 +11,6 @@
 
 .admin-container {
     background: rgba(255, 255, 255, 0.75);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
     border: 1px solid rgba(0, 0, 0, 0.08);
     border-radius: 6px;
     padding: 24px;
@@ -168,13 +166,23 @@
     padding: 14px 18px 18px;
 }
 
-.project-card h3 {
-    color: #222;
-    font-size: 16px;
-    font-weight: 700;
+.project-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
     margin-bottom: 10px;
     padding-bottom: 8px;
     border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.project-card h3 {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: #222;
+    font-size: 16px;
+    font-weight: 700;
     text-shadow: 0 0 3px rgba(255, 255, 255, 0.8);
 }
 
@@ -256,6 +264,29 @@
 .copy-link-btn:hover {
     background: #fff;
     transform: translateY(-1px);
+}
+
+.toggle-hidden-btn {
+    flex-shrink: 0;
+    padding: 3px 10px;
+    background: transparent;
+    color: #666;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    border-radius: 4px;
+    font-size: 12px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color 0.2s, color 0.2s;
+}
+
+.toggle-hidden-btn:hover {
+    background: #fff;
+    color: #222;
+}
+
+.toggle-hidden-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
 .copy-link-btn.copied {

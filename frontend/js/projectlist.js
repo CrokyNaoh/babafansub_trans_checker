@@ -15,6 +15,11 @@ let errorContainer;
 let errorMessage;
 let statsContainer;
 let statsText;
+let viewHiddenBtn;
+
+/** 最近一次取得的列表；showingHidden 為 true 時顯示隱藏項 */
+let listData = { projects: {}, hiddenProjects: {} };
+let showingHidden = false;
 
 function resolveProjectBaseUrl(data) {
     if (data && data.publicAppBaseUrl) {
@@ -47,6 +52,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     errorMessage = document.getElementById('errorMessage');
     statsContainer = document.getElementById('statsContainer');
     statsText = document.getElementById('statsText');
+    viewHiddenBtn = document.getElementById('viewHiddenBtn');
 
     await initProjectBaseUrl();
     // 載入項目列表
@@ -75,15 +81,65 @@ async function loadProjects() {
             throw new Error('API 返回數據格式錯誤');
         }
 
-        // 渲染項目列表
-        renderProjects(data.projects);
-        
-        // 更新統計信息
-        updateStats(data.projects);
+        applyListData(data);
 
     } catch (error) {
         console.error('載入項目失敗:', error);
         showError(`載入項目列表失敗: ${error.message}`);
+    }
+}
+
+/**
+ * 保存列表數據並刷新畫面
+ * @param {Object} data - /api/projects 的返回
+ */
+function applyListData(data) {
+    listData = { projects: data.projects, hiddenProjects: data.hiddenProjects || {} };
+    refreshView();
+}
+
+/** 依目前檢視（一般 / 隱藏項）刷新列表、按鈕與統計 */
+function refreshView() {
+    const hiddenCount = Object.keys(listData.hiddenProjects).length;
+    viewHiddenBtn.textContent = showingHidden ? '返回項目列表' : `查看隱藏項（${hiddenCount}）`;
+    renderProjects(showingHidden ? listData.hiddenProjects : listData.projects);
+    updateStats(listData.projects, hiddenCount);
+}
+
+/** 切換一般列表與隱藏項 */
+function toggleHiddenView() {
+    showingHidden = !showingHidden;
+    refreshView();
+}
+
+/**
+ * 隱藏或取消隱藏項目
+ * @param {MouseEvent} event - 點擊事件
+ * @param {boolean} hidden - true 為隱藏
+ */
+async function setProjectHidden(event, hidden) {
+    event.stopPropagation();
+    const btn = event.currentTarget;
+    const { id, name } = btn.dataset;
+    btn.disabled = true;
+    hideError();
+    try {
+        const response = await fetch(`${API_BASE_URL}/projects`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, hidden })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.error || `HTTP ${response.status}`);
+        }
+        applyListData(data);
+        showSuccess(hidden ? `已隱藏「${name}」` : `已取消隱藏「${name}」`);
+    } catch (error) {
+        console.error('修改隱藏狀態失敗:', error);
+        btn.disabled = false;
+        showError(`${hidden ? '隱藏' : '取消隱藏'}失敗：${error.message}`);
+        showProjects(); // 操作失敗時列表仍可用
     }
 }
 
@@ -111,8 +167,8 @@ function renderProjects(projects) {
     if (sortedEntries.length === 0) {
         projectsContainer.innerHTML = `
             <div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: #666;">
-                <h3>📭 暫無項目</h3>
-                <p>目前沒有配置任何項目</p>
+                <h3>${showingHidden ? '沒有隱藏的項目' : '📭 暫無項目'}</h3>
+                <p>${showingHidden ? '在項目卡片上點「隱藏」後會出現在這裡' : '目前沒有可顯示的項目'}</p>
             </div>
         `;
     } else {
@@ -165,15 +221,22 @@ function createProjectCard(projectId, project) {
 
     // 背景圖縮略圖（沒有背景圖的項目不顯示）與項目主色
     const accent = /^#[0-9a-fA-F]{6}$/.test(project.accentColor || '') ? `--card-accent: ${project.accentColor};` : '';
+    const thumb = project.thumbnail;
+    const thumbUrl = thumb
+        ? `/transtool-py/img/thumbs/${encodeURIComponent(thumb.file)}?v=${thumb.version}`
+        : `/transtool-py/img/${encodeURIComponent(project.bgImage || '')}`;
     const thumbHtml = project.bgImage
-        ? `<div class="project-thumb" style="background-image: url('/transtool-py/img/${encodeURIComponent(project.bgImage)}');${accent}"></div>`
+        ? `<div class="project-thumb" style="background-image: url('${thumbUrl}');${accent}"></div>`
         : (accent ? `<div class="project-accent-bar" style="${accent}"></div>` : '');
 
     return `
         <div class="project-card" onclick="openProject('${escapeHtml(projectId)}')">
             ${thumbHtml}
             <div class="project-body">
-                <h3>${escapeHtml(name)}</h3>
+                <div class="project-header">
+                    <h3>${escapeHtml(name)}</h3>
+                    <button type="button" class="toggle-hidden-btn" data-id="${escapeAttr(projectId)}" data-name="${escapeAttr(name)}" onclick="setProjectHidden(event, ${!showingHidden})">${showingHidden ? '取消隱藏' : '隱藏'}</button>
+                </div>
                 <div class="project-info">
                     <p><strong>描述：</strong>${escapeHtml(description)}</p>
                     <p><strong>術語詞典：</strong>${escapeHtml(termDict)}</p>
@@ -219,9 +282,10 @@ async function copyProjectLink(event) {
 
 /**
  * 更新統計信息
- * @param {Object} projects - 項目數據對象
+ * @param {Object} projects - 可見項目
+ * @param {number} hiddenCount - 隱藏項目數
  */
-function updateStats(projects) {
+function updateStats(projects, hiddenCount) {
     const projectIds = Object.keys(projects);
     const totalProjects = projectIds.length;
     
@@ -233,7 +297,7 @@ function updateStats(projects) {
 
     statsText.innerHTML = `
         總共 <strong>${totalProjects}</strong> 個項目，
-        其中 <strong>${projectsWithTags}</strong> 個項目配置了標籤
+        其中 <strong>${projectsWithTags}</strong> 個項目配置了標籤；另有 <strong>${hiddenCount}</strong> 個已隱藏
     `;
 }
 
@@ -296,6 +360,11 @@ function escapeHtml(text) {
     const div = document.createElement('div');
     div.textContent = text;
     return div.innerHTML;
+}
+
+/** 轉義後可安全放進雙引號屬性 */
+function escapeAttr(text) {
+    return escapeHtml(text).replace(/"/g, '&quot;');
 }
 
 /**

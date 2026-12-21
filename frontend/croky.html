@@ -8,7 +8,7 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/transtool-py/img/favicon-16.png?v=20261212">
     <link rel="apple-touch-icon" sizes="180x180" href="/transtool-py/img/apple-touch-icon.png?v=20261212">
     <link rel="stylesheet" href="/transtool-py/css/style.css?v=20261111">
-    <link rel="stylesheet" href="/transtool-py/css/admin.css?v=20261111">
+    <link rel="stylesheet" href="/transtool-py/css/admin.css?v=20261221">
 </head>
 <body>
     <!-- 置顶 banner -->
@@ -30,6 +30,7 @@
             <div class="admin-controls">
                 <button class="admin-btn refresh-btn" onclick="loadProjects()">刷新項目列表</button>
                 <button class="admin-btn reload-config-btn" onclick="reloadConfig()">重新加載配置</button>
+                <button class="admin-btn view-hidden-btn" id="viewHiddenBtn" onclick="toggleHiddenView()">查看隱藏項</button>
             </div>
 
             <!-- 错误/成功提示 -->
@@ -47,6 +48,6 @@
         </div>
     </div>
 
-    <script src="/transtool-py/js/projectlist.js?v=20261111"></script>
+    <script src="/transtool-py/js/projectlist.js?v=20261221"></script>
 </body>
 </html>

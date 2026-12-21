@@ -18,7 +18,12 @@ kind 为 row_limit / filter 时属于用户可自行修正的问题，父进程�
 import json
 import sys
 
-from checker_core import ExcelChecker, RowLimitError
+# Pillow 只给缩略图使用。openpyxl 一旦能导入它，就会载入并写回表格里的全部图片，
+# 改变检查结果文件并增加内存占用，所以在检查子进程里禁用（须在导入 openpyxl 之前）
+if __name__ == '__main__':
+    sys.modules['PIL'] = None
+
+from checker_core import ExcelChecker, RowLimitError  # noqa: E402
 
 # openpyxl 读不了筛选条件时的报错（常见于 WPS 开着筛选保存的文件），原始错误包在异常链里
 FILTER_ERROR_MARK = 'containing a wildcard'

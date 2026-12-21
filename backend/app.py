@@ -19,6 +19,8 @@ import logging
 # 导入配置文件
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import config
+from project_store import HIDDEN_PRIORITY, normalize_priority, set_project_hidden
+from thumbnails import ensure_thumbnail
 
 app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
@@ -26,6 +28,7 @@ app.logger.setLevel(logging.INFO)
 # 配置（从 config.py 导入）
 UPLOAD_FOLDER = config.UPLOAD_FOLDER
 DATA_FOLDER = os.path.join(os.path.dirname(os.path.dirname(__file__)), config.DATA_FOLDER_NAME)
+IMG_FOLDER = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'frontend', 'img')
 MAX_FILE_SIZE = config.MAX_FILE_SIZE
 ALLOWED_EXTENSIONS = config.ALLOWED_EXTENSIONS
 
@@ -58,6 +61,9 @@ _check_lock = threading.Lock()
 # 排队等待的最长时间（秒）；排队 + 检查 (CHECK_TIMEOUT_SEC) 必须小于 nginx 的 proxy_read_timeout (300)
 CHECK_QUEUE_WAIT_SEC = 45
 XLSX_MIMETYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+# 读写 projects.json 与替换内存中的 PROJECTS 必须一起完成，避免并发时内存留下旧版本
+_projects_lock = threading.Lock()
 
 # 加载项目配置
 projects_config_path = os.path.join(DATA_FOLDER, 'projects.json')
@@ -106,23 +112,21 @@ def filter_err_dict_by_tags(err_dict, project_tags):
     return filtered
 
 
-def normalize_priority(project):
-    """将 priority 统一转换为数字，非法值按 0 处理"""
-    raw_priority = project.get('priority')
-    if raw_priority is None:
-        return 0
-    try:
-        return int(raw_priority)
-    except (TypeError, ValueError):
-        return 0
-
-
 def get_visible_projects(projects):
     """項目列表與統計可見的專案：priority 為 -1 的專案隱藏。"""
     return {
         project_id: project
         for project_id, project in projects.items()
-        if normalize_priority(project) != -1
+        if normalize_priority(project) != HIDDEN_PRIORITY
+    }
+
+
+def get_hidden_projects(projects):
+    """被隱藏的專案，供管理頁「查看隱藏項」使用。"""
+    return {
+        project_id: project
+        for project_id, project in projects.items()
+        if normalize_priority(project) == HIDDEN_PRIORITY
     }
 
 
@@ -196,14 +200,66 @@ def read_term_dict_version(project_id, project):
         return ''
 
 
+def project_thumbnail(project):
+    """项目缩略图信息；没有背景图或生成失败时返回 None，前端退回使用原图"""
+    bg_image = project.get('bgImage')
+    if not bg_image:
+        return None
+    try:
+        return ensure_thumbnail(IMG_FOLDER, bg_image)
+    except Exception as e:  # 损坏的图片会抛出多种异常，不能因此打不开整个列表
+        app.logger.warning(f"生成缩略图失败 {bg_image}: {e}")
+        return None
+
+
+def project_list_payload():
+    """管理页的项目列表数据：可见项目、隐藏项目，附带各项目词库更新时间和缩略图"""
+    def with_details(projects):
+        return {
+            project_id: {
+                **project,
+                'termDictVersion': read_term_dict_version(project_id, project),
+                'thumbnail': project_thumbnail(project),
+            }
+            for project_id, project in projects.items()
+        }
+    return {
+        'projects': with_details(get_visible_projects(PROJECTS)),
+        'hiddenProjects': with_details(get_hidden_projects(PROJECTS)),
+        'errDictVersion': ERR_DICT_FULL.get('version', ''),
+    }
+
+
 @app.route('/api/projects', methods=['GET'])
 def get_projects():
-    """获取项目列表（管理页使用），附带各项目词库更新时间"""
-    projects = {
-        project_id: {**project, 'termDictVersion': read_term_dict_version(project_id, project)}
-        for project_id, project in get_visible_projects(PROJECTS).items()
-    }
-    return jsonify({'projects': projects, 'errDictVersion': ERR_DICT_FULL.get('version', '')})
+    """获取项目列表（管理页使用）"""
+    return jsonify(project_list_payload())
+
+
+# 与 GET 共用同一路径：nginx 只对 /api/projects 精确路径要求管理员密码，
+# 换成新路径会落到公开的 /api/ 规则里，变成不需要密码
+@app.route('/api/projects', methods=['PATCH'])
+def update_project_hidden():
+    """隐藏或取消隐藏项目，写入 projects.json 并立即生效；返回更新后的列表"""
+    global PROJECTS
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({'error': '請求格式錯誤'}), 400
+    project_id, hidden = body.get('id'), body.get('hidden')
+    if not isinstance(project_id, str) or not isinstance(hidden, bool):
+        return jsonify({'error': '請求參數錯誤'}), 400
+
+    try:
+        with _projects_lock:
+            PROJECTS = set_project_hidden(projects_config_path, project_id, hidden)
+    except KeyError:
+        return jsonify({'error': '項目不存在，請重新加載配置'}), 404
+    except (OSError, ValueError) as e:
+        app.logger.error(f"修改 projects.json 失败: {e}")
+        return jsonify({'error': '寫入 projects.json 失敗，請檢查伺服器日誌'}), 500
+
+    app.logger.info(f"project {project_id!r} hidden={hidden}")
+    return jsonify(project_list_payload())
 
 
 @app.route('/api/project/<project_id>', methods=['GET'])
@@ -231,7 +287,7 @@ def reload_config():
     try:
         # 重新加载项目配置
         global PROJECTS
-        with open(projects_config_path, 'r', encoding='utf-8') as f:
+        with _projects_lock, open(projects_config_path, 'r', encoding='utf-8') as f:
             PROJECTS = json.load(f)['projects']
         
         # 重新加载错误词典

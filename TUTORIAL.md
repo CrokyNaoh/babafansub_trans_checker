@@ -218,6 +218,9 @@ http://127.0.0.1/transtool-py/index.html?project=game1
 - `description`: 项目描述
 - `tags`: 项目标签数组（用于过滤 errDict）
 - `termDict`: 术语词典文件名
+- `bgImage`（可选）: 背景图文件名，原图放在 `frontend/img/`。管理页用的缩略图自动生成在 `frontend/img/thumbs/`，换图后自动更新，不需手工处理
+- `priority`（可选）: `-1` 表示隐藏。可在管理页点「隱藏」/「取消隱藏」修改，会直接写入本文件并立即生效
+- `priorityBeforeHide`: 管理页隐藏项目时自动记下的原 `priority`，取消隐藏时还原，不需手工填写
 
 ### errDict.json 格式
 

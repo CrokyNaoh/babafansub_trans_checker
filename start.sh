@@ -42,7 +42,7 @@ if [ ! -f "$VENV_PYTHON" ]; then
     exit 1
 fi
 
-if ! "$VENV_PYTHON" -c "import flask, openpyxl, lxml, gunicorn" 2>/dev/null; then
+if ! "$VENV_PYTHON" -c "import flask, openpyxl, lxml, gunicorn, PIL" 2>/dev/null; then
     echo -e "${YELLOW}正在安装依赖...${NC}"
     "$BACKEND_DIR/venv/bin/pip3" install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
     if [ $? -ne 0 ]; then
