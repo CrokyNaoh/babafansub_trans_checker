@@ -94,12 +94,6 @@ async function loadProjects() {
  * @param {Object} data - /api/projects 的返回
  */
 function applyListData(data) {
-    // 錯詞庫地址是公開的，全組共用一個
-    const errBtn = document.getElementById('copyErrDictBtn');
-    if (errBtn && data.errDictShare) {
-        errBtn.dataset.url = sharedDictUrl(data.errDictShare);
-        errBtn.style.display = '';
-    }
     listData = { projects: data.projects, hiddenProjects: data.hiddenProjects || {} };
     refreshView();
 }
@@ -206,15 +200,6 @@ function normalizePriority(project) {
 }
 
 /**
- * 給本機翻譯工具用的詞庫地址（完整網址）
- * @param {string} sharePath - 後端返回的、相對於 /api/ 的路徑
- * @returns {string}
- */
-function sharedDictUrl(sharePath) {
-    return `${window.location.origin}/transtool-py/api/${sharePath}`;
-}
-
-/**
  * 創建項目卡片 HTML
  * @param {string} projectId - 項目 ID
  * @param {Object} project - 項目信息
@@ -233,10 +218,11 @@ function createProjectCard(projectId, project) {
     const termDict = project.termDict || `termDict_${projectId}.json`;
     const name = project.name || projectId;
     const termVersion = project.termDictVersion || '未知';
-    // 給本機翻譯工具用的術語地址：帶隨機串，只在這個需要密碼的管理頁裡看得到
-    const shareUrl = project.termDictShare ? sharedDictUrl(project.termDictShare) : '';
-    const shareHtml = shareUrl
-        ? `<button type="button" class="copy-link-btn" data-url="${escapeAttr(shareUrl)}" data-label="複製工具術語地址" onclick="copyProjectLink(event)">複製工具術語地址</button>`
+    // 給本機翻譯工具用的項目和密鑰（兩行，名稱和值用製表符分隔）：複製後貼到派發表格 info 頁簽的 A1。
+    // info 頁簽固定五行，後三行（字數上限、行數一致）由派發的人按文件填寫，這裡不複製，免得貼上時把已填的值蓋掉
+    const infoText = project.toolKey ? `項目\t${projectId}\n密鑰\t${project.toolKey}` : '';
+    const shareHtml = infoText
+        ? `<button type="button" class="copy-link-btn" data-url="${escapeAttr(infoText).replace(/\t/g, '&#9;').replace(/\n/g, '&#10;')}" data-label="複製項目和密鑰" onclick="copyProjectLink(event)">複製項目和密鑰</button>`
         : '';
 
     // 背景圖縮略圖（沒有背景圖的項目不顯示）與項目主色

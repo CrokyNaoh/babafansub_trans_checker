@@ -76,7 +76,7 @@ err_dict_path = os.path.join(DATA_FOLDER, 'errDict.json')
 with open(err_dict_path, 'r', encoding='utf-8') as f:
     ERR_DICT_FULL = json.load(f)
 
-# 本機翻譯工具讀取術語時，地址裡隨機串所用的密鑰（第一次啟動時自動生成，保存在 data 目錄）
+# 算出各項目密鑰所用的主密鑰（第一次啟動時自動生成，保存在 data 目錄）
 DICT_SHARE_SECRET = dict_share.load_or_create_secret(DATA_FOLDER, app.logger)
 
 
@@ -224,8 +224,8 @@ def project_list_payload():
                 **project,
                 'termDictVersion': read_term_dict_version(project_id, project),
                 'thumbnail': project_thumbnail(project),
-                # 給本機翻譯工具用的術語地址（相對於 /api/），只出現在需要密碼的管理接口裡
-                'termDictShare': dict_share.term_share_path(DICT_SHARE_SECRET, project_id),
+                # 本機翻譯工具讀取這個項目時要用的密鑰，只出現在需要密碼的管理接口裡
+                'toolKey': dict_share.project_key(DICT_SHARE_SECRET, project_id),
             }
             for project_id, project in projects.items()
         }
@@ -233,7 +233,6 @@ def project_list_payload():
         'projects': with_details(get_visible_projects(PROJECTS)),
         'hiddenProjects': with_details(get_hidden_projects(PROJECTS)),
         'errDictVersion': ERR_DICT_FULL.get('version', ''),
-        'errDictShare': 'dict/err',
     }
 
 
@@ -255,21 +254,29 @@ def shared_err_dict():
     return shared_dict_response(ERR_DICT_FULL)
 
 
-@app.route('/api/dict/term/<project_id>/<token>', methods=['GET'])
-def shared_term_dict(project_id, token):
-    """某個項目的術語：地址裡的隨機串對了才返回"""
+@app.route('/api/tool/project/<project_id>/<key>', methods=['GET'])
+def tool_project(project_id, key):
+    """本機翻譯工具讀取一個項目：標籤和術語。項目和密鑰寫在派發表格的 info 頁簽裡"""
     project = PROJECTS.get(project_id)
-    # 項目不存在和隨機串不對返回同樣的結果，不讓人藉此試出有哪些項目
-    if not dict_share.token_matches(DICT_SHARE_SECRET, project_id, token) or project is None:
+    # 項目不存在和密鑰不對返回同樣的結果，不讓人藉此試出有哪些項目
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or project is None:
         return shared_dict_response({'error': 'not found'}, 404)
     term_dict_file = project.get('termDict', f'termDict_{project_id}.json')
     try:
         with open(os.path.join(DATA_FOLDER, term_dict_file), 'r', encoding='utf-8') as f:
             term_dict = json.load(f)
+    except FileNotFoundError:
+        term_dict = {'version': '', 'word': []}   # 這個項目還沒有術語詞典
     except (OSError, json.JSONDecodeError) as e:
         app.logger.error(f"讀取術語詞典失敗 {term_dict_file}: {e}")
         return shared_dict_response({'error': 'term dict unavailable'}, 500)
-    return shared_dict_response(term_dict)
+    tags = project.get('tags')
+    return shared_dict_response({
+        'id': project_id,
+        'name': project.get('name', project_id),
+        'tags': tags if isinstance(tags, list) else [],
+        'terms': term_dict,
+    })
 
 
 @app.route('/api/projects', methods=['GET'])

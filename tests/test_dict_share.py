@@ -1,5 +1,5 @@
 """
-本機翻譯工具讀取詞庫的只讀地址測試
+本機翻譯工具讀取雲後台的只讀接口測試
 運行：在項目根目錄執行 backend/venv/bin/python -m pytest tests
 """
 
@@ -17,17 +17,18 @@ import app as app_module  # noqa: E402
 import dict_share  # noqa: E402
 
 PROJECTS = {
-    'a': {'name': '甲', 'tags': ['x']},
+    'a': {'name': '甲', 'tags': ['x', 'y'], 'accentColor': '#112233'},
     'b': {'name': '乙', 'tags': [], 'termDict': 'shared.json'},
     'h': {'name': '隱', 'priority': -1},
 }
 ERR = {'version': 'v1', 'err': {'仿佛': {'fix': '彷彿'}, '阿': {'fix': '啊'}}, 'warn': {'里裏裡': 'x'}, 'repeat': ['—'], 'transhint': {}}
 SECRET = 's' * 64
+WORDS = [{'ja': '玄徳', 'zh': '玄德', 'note': ''}]
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    (tmp_path / 'termDict_a.json').write_text(json.dumps({'version': 't1', 'word': [{'ja': '玄徳', 'zh': '玄德', 'note': ''}]}, ensure_ascii=False), encoding='utf-8')
+    (tmp_path / 'termDict_a.json').write_text(json.dumps({'version': 't1', 'word': WORDS}, ensure_ascii=False), encoding='utf-8')
     (tmp_path / 'shared.json').write_text(json.dumps({'version': 't2', 'word': []}), encoding='utf-8')
     monkeypatch.setattr(app_module, 'DATA_FOLDER', str(tmp_path))
     monkeypatch.setattr(app_module, 'PROJECTS', PROJECTS)
@@ -36,8 +37,8 @@ def client(tmp_path, monkeypatch):
     return app_module.app.test_client()
 
 
-def token(project_id):
-    return dict_share.term_token(SECRET, project_id)
+def key(project_id):
+    return dict_share.project_key(SECRET, project_id)
 
 
 def test_err_dict_is_public_cross_origin_and_keeps_order(client):
@@ -51,55 +52,58 @@ def test_err_dict_is_public_cross_origin_and_keeps_order(client):
     assert '仿佛' in resp.get_data(as_text=True)
 
 
-def test_term_dict_needs_the_right_token(client):
-    ok = client.get(f"/api/dict/term/a/{token('a')}")
+def test_project_needs_the_right_key(client):
+    ok = client.get(f"/api/tool/project/a/{key('a')}")
     assert ok.status_code == 200
     assert ok.headers['Access-Control-Allow-Origin'] == '*'
-    assert ok.get_json()['word'] == [{'ja': '玄徳', 'zh': '玄德', 'note': ''}]
+    # 只返回工具需要的：標籤和術語；不帶主題色、背景圖等網站自己用的設置
+    assert ok.get_json() == {'id': 'a', 'name': '甲', 'tags': ['x', 'y'], 'terms': {'version': 't1', 'word': WORDS}}
     # 用了項目自己指定的詞典文件
-    assert client.get(f"/api/dict/term/b/{token('b')}").get_json()['version'] == 't2'
-    # 隱藏的項目只要有正確的隨機串也能讀（由派發的表格帶著地址）
-    assert client.get(f"/api/dict/term/h/{token('h')}").status_code in (200, 500)
+    assert client.get(f"/api/tool/project/b/{key('b')}").get_json()['terms']['version'] == 't2'
+    # 隱藏的項目有正確的密鑰也能讀；還沒有術語詞典時返回空的術語
+    hidden = client.get(f"/api/tool/project/h/{key('h')}")
+    assert hidden.status_code == 200
+    assert hidden.get_json() == {'id': 'h', 'name': '隱', 'tags': [], 'terms': {'version': '', 'word': []}}
 
 
-def test_wrong_token_and_unknown_project_look_the_same(client):
-    wrong = client.get('/api/dict/term/a/' + '0' * dict_share.TOKEN_LEN)
-    other = client.get(f"/api/dict/term/a/{token('b')}")
-    missing = client.get(f"/api/dict/term/nope/{token('nope')}")
+def test_wrong_key_and_unknown_project_look_the_same(client):
+    wrong = client.get('/api/tool/project/a/' + '0' * dict_share.KEY_LEN)
+    other = client.get(f"/api/tool/project/a/{key('b')}")
+    missing = client.get(f"/api/tool/project/nope/{key('nope')}")
     for resp in (wrong, other, missing):
         assert resp.status_code == 404
         assert resp.get_json() == {'error': 'not found'}
     assert wrong.get_data() == missing.get_data()
-    assert client.get('/api/dict/term/a').status_code == 404
-    # 地址裡帶非 ASCII 字符時也是同樣的 404，不能變成 500
-    odd = client.get('/api/dict/term/a/%E4%B8%AD%E6%96%87')
+    assert client.get('/api/tool/project/a').status_code == 404
+    # 請求裡帶非 ASCII 字符時也是同樣的 404，不能變成 500
+    odd = client.get('/api/tool/project/a/%E4%B8%AD%E6%96%87')
     assert odd.status_code == 404 and odd.get_json() == {'error': 'not found'}
     assert odd.headers['Access-Control-Allow-Origin'] == '*'
-    assert client.get('/api/dict/term/a/').status_code == 404
+    # 上一版的術語地址已經取消
+    assert client.get(f"/api/dict/term/a/{key('a')}").status_code == 404
 
 
-def test_tokens_differ_per_project_and_per_secret():
-    assert token('a') != token('b')
-    assert len(token('a')) == dict_share.TOKEN_LEN
-    assert dict_share.term_token('x' * 64, 'a') != token('a')
-    assert dict_share.token_matches(SECRET, 'a', token('a'))
-    assert not dict_share.token_matches(SECRET, 'a', token('a')[:-1])
-    assert not dict_share.token_matches(SECRET, 'a', None)
+def test_keys_differ_per_project_and_per_secret():
+    assert key('a') != key('b')
+    assert len(key('a')) == dict_share.KEY_LEN
+    assert dict_share.project_key('x' * 64, 'a') != key('a')
+    assert dict_share.key_matches(SECRET, 'a', key('a'))
+    assert not dict_share.key_matches(SECRET, 'a', key('a')[:-1])
+    assert not dict_share.key_matches(SECRET, 'a', None)
 
 
-def test_admin_list_carries_share_paths_that_work(client):
+def test_admin_list_carries_keys_that_work(client):
     data = client.get('/api/projects').get_json()
-    assert data['errDictShare'] == 'dict/err'
-    share = data['projects']['a']['termDictShare']
-    assert share == f"dict/term/a/{token('a')}"
-    assert client.get('/api/' + share).status_code == 200
-    assert 'termDictShare' in data['hiddenProjects']['h']
-    # 公開的接口裡不能出現術語地址
-    for url in ('/api/project/a', '/api/client-config', '/api/health'):
+    assert data['projects']['a']['toolKey'] == key('a')
+    assert client.get(f"/api/tool/project/a/{data['projects']['a']['toolKey']}").status_code == 200
+    assert 'toolKey' in data['hiddenProjects']['h']
+    # 公開的接口裡不能出現任何項目的密鑰
+    for url in ('/api/project/a', '/api/client-config', '/api/health', '/api/dict/err'):
         resp = client.get(url)
         assert resp.status_code == 200
-        assert 'dict/term' not in resp.get_data(as_text=True)
-        assert token('a') not in resp.get_data(as_text=True)
+        assert 'toolKey' not in resp.get_data(as_text=True)
+        for pid in PROJECTS:
+            assert key(pid) not in resp.get_data(as_text=True)
 
 
 def test_secret_is_created_once_with_private_permissions(tmp_path):
