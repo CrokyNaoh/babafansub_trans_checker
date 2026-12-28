@@ -94,6 +94,12 @@ async function loadProjects() {
  * @param {Object} data - /api/projects 的返回
  */
 function applyListData(data) {
+    // 錯詞庫地址是公開的，全組共用一個
+    const errBtn = document.getElementById('copyErrDictBtn');
+    if (errBtn && data.errDictShare) {
+        errBtn.dataset.url = sharedDictUrl(data.errDictShare);
+        errBtn.style.display = '';
+    }
     listData = { projects: data.projects, hiddenProjects: data.hiddenProjects || {} };
     refreshView();
 }
@@ -200,6 +206,15 @@ function normalizePriority(project) {
 }
 
 /**
+ * 給本機翻譯工具用的詞庫地址（完整網址）
+ * @param {string} sharePath - 後端返回的、相對於 /api/ 的路徑
+ * @returns {string}
+ */
+function sharedDictUrl(sharePath) {
+    return `${window.location.origin}/transtool-py/api/${sharePath}`;
+}
+
+/**
  * 創建項目卡片 HTML
  * @param {string} projectId - 項目 ID
  * @param {Object} project - 項目信息
@@ -218,6 +233,11 @@ function createProjectCard(projectId, project) {
     const termDict = project.termDict || `termDict_${projectId}.json`;
     const name = project.name || projectId;
     const termVersion = project.termDictVersion || '未知';
+    // 給本機翻譯工具用的術語地址：帶隨機串，只在這個需要密碼的管理頁裡看得到
+    const shareUrl = project.termDictShare ? sharedDictUrl(project.termDictShare) : '';
+    const shareHtml = shareUrl
+        ? `<button type="button" class="copy-link-btn" data-url="${escapeAttr(shareUrl)}" data-label="複製工具術語地址" onclick="copyProjectLink(event)">複製工具術語地址</button>`
+        : '';
 
     // 背景圖縮略圖（沒有背景圖的項目不顯示）與項目主色
     const accent = /^#[0-9a-fA-F]{6}$/.test(project.accentColor || '') ? `--card-accent: ${project.accentColor};` : '';
@@ -247,6 +267,7 @@ function createProjectCard(projectId, project) {
                 <div class="project-actions">
                     <a href="${projectUrl}" class="project-link" target="_blank" onclick="event.stopPropagation()">打開項目</a>
                     <button type="button" class="copy-link-btn" data-url="${escapeHtml(projectUrl)}" onclick="copyProjectLink(event)">複製鏈接</button>
+                    ${shareHtml}
                 </div>
             </div>
         </div>
@@ -272,10 +293,11 @@ async function copyProjectLink(event) {
         document.execCommand('copy');
         document.body.removeChild(input);
     }
+    const label = btn.dataset.label || '複製鏈接';
     btn.textContent = '已複製';
     btn.classList.add('copied');
     setTimeout(() => {
-        btn.textContent = '複製鏈接';
+        btn.textContent = label;
         btn.classList.remove('copied');
     }, 1500);
 }
