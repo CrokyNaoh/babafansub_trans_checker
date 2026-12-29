@@ -1,0 +1,16 @@
+node_modules/
+# 打包成品：裡面有填好的雲後台地址
+dist/
+# 本機配置：雲後台的真實地址（連同它的各種備份副本）
+config.local*
+!config.local.example.json
+# 真實的稿件、術語、記憶庫和派發表格（info 頁簽裡有項目密鑰）不放進來
+*.xlsx
+*.csv
+*.tmx
+# 錯詞庫不公開；測試用的是 tests/fixtures 裡自編的小樣本
+data/
+# 內部的試用記錄、一次性的草稿和腳本
+試用反饋.md
+design/
+tools_wording.py

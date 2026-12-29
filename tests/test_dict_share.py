@@ -41,8 +41,22 @@ def key(project_id):
     return dict_share.project_key(SECRET, project_id)
 
 
-def test_err_dict_is_public_cross_origin_and_keeps_order(client):
-    resp = client.get('/api/dict/err')
+def test_err_dict_needs_a_project_key(client):
+    # 錯詞庫不對外公開：舊的公開地址已經沒有了；不帶對的項目和密鑰拿不到，也分不出是項目不存在還是密鑰不對
+    assert client.get('/api/dict/err').status_code == 404
+    wrong = client.get('/api/tool/project/a/nope/errdict')
+    unknown = client.get(f"/api/tool/project/zzz/{key('zzz')}/errdict")
+    other = client.get(f"/api/tool/project/a/{key('h')}/errdict")
+    for resp in (wrong, unknown, other):
+        assert resp.status_code == 404
+        assert '仿佛' not in resp.get_data(as_text=True)
+    assert wrong.get_data() == unknown.get_data() == other.get_data()
+    # 隱藏的項目照樣能用自己的密鑰取
+    assert client.get(f"/api/tool/project/h/{key('h')}/errdict").status_code == 200
+
+
+def test_err_dict_is_cross_origin_and_keeps_order(client):
+    resp = client.get(f"/api/tool/project/a/{key('a')}/errdict")
     assert resp.status_code == 200
     assert resp.headers['Access-Control-Allow-Origin'] == '*'
     assert resp.headers['Cache-Control'] == 'no-cache'
@@ -98,7 +112,7 @@ def test_admin_list_carries_keys_that_work(client):
     assert client.get(f"/api/tool/project/a/{data['projects']['a']['toolKey']}").status_code == 200
     assert 'toolKey' in data['hiddenProjects']['h']
     # 公開的接口裡不能出現任何項目的密鑰
-    for url in ('/api/project/a', '/api/client-config', '/api/health', '/api/dict/err'):
+    for url in ('/api/project/a', '/api/client-config', '/api/health', f"/api/tool/project/a/{key('a')}/errdict"):
         resp = client.get(url)
         assert resp.status_code == 200
         assert 'toolKey' not in resp.get_data(as_text=True)

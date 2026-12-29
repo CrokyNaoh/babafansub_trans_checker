@@ -1,0 +1,797 @@
+// 主表格：一格一格的編輯、標色、懸浮說明與一鍵修正；鎖定、備註標記、灰色原文、校對與回看的差異高亮。
+// 譯文格是「底層上色文字 + 上層透明文字的 textarea」：顏色只是界面顯示，不會寫進譯文。
+(function (BC) {
+  'use strict';
+  const { h } = BC.ui;
+  const ck = BC.checker;
+  const PRIO = ['err', 'kana', 'rep', 'termMiss', 'warn', 'term', 'trans'];
+  const TAIL = '\u200b';
+  let S = null;          // 由 app 設置的共用狀態
+  let gridEl, headEl, wrapEl, tipEl, io;
+  const TIP_LINGER = 120;   // 有修正按鈕的說明：鼠標移開後留這麼久（毫秒），夠移到按鈕上
+  let tipTimer = 0, tipId = '', tipBtns = false, tipBox = null;
+
+  const stage = () => (S.proj && S.proj.stage) || 'first';
+  /** 這一格是否以灰色顯示原文：開了「顯示原文」、譯文是空的、沒有鎖定。灰色原文只是顯示，不是內容。 */
+  const ghostable = (row) => !!S.proj.ghost && row.zh === '' && !row.lock;
+
+  /** 兩版文字的差異 → 標在新版（b）上的區段 */
+  function diffMarks(a, b) {
+    const out = [];
+    let p = 0;
+    for (const seg of BC.tm.diff(a, b)) {
+      if (seg.diff) out.push({ s: p, e: p + seg.text.length, type: 'chg' });
+      p += seg.text.length;
+    }
+    return out;
+  }
+
+  function recheck(row) {
+    row.zm = ck.checkZh(row.zh, S.C);
+    row.jr = ck.checkJa(row.ja, row.zh, S.C, S.T);
+    row.fmt = ck.checkFormat(row.ja, row.zh, { limit: S.proj.limit, lineLimit: S.proj.lineLimit, sameLines: S.proj.sameLines });
+    // 校對、回看階段：和導入時的版本不同就是「改過」
+    row.changed = stage() !== 'first' && row.zh !== row.zh0;
+    row.dm = row.changed ? diffMarks(row.zh0, row.zh) : [];
+  }
+
+  /** 稿件裡原文完全相同的其他行 */
+  const dupOthers = (row) => (S.dups.get(row.ja) || []).filter((i) => i !== row.i).map((i) => S.rows[i]);
+  /** 相同原文、兩邊都翻了、譯文卻不一樣 */
+  const dupConflict = (row) => row.zh !== '' && dupOthers(row).some((o) => o.zh !== '' && o.zh !== row.zh);
+
+  function status(row) {
+    if (!row.zm) recheck(row);
+    const st = stage(), mk = BC.dicts.rowMark(row);
+    return {
+      mark: mk.kind,
+      // 標了「回看去抄作業」的行，初翻和校對階段可以不處理：變灰、不算進度
+      skip: mk.kind === 'copy' && st !== 'review',
+      done: row.zh !== '',
+      err: row.zm.some((m) => m.type === 'err' || m.type === 'kana'),
+      fmt: row.fmt.length > 0,
+      miss: row.jr.terms.some((t) => t.used === false),
+      dup: dupConflict(row),
+      note: mk.rest.trim() !== '',   // 只算使用者自己寫的，派發的標記不算
+      lock: !!row.lock,
+      proofChanged: st === 'proof' ? row.changed : st === 'review' && row.v1 !== '' && row.v1 !== row.zh0,
+      reviewChanged: st === 'review' && row.changed,
+    };
+  }
+
+  function matches(row) {
+    if (S.speaker && row.tag !== S.speaker) return false;
+    // 原文、譯文列頭上的篩選：包含這段字的行才顯示（和 Excel 的文字篩選一樣），可以和別的篩選疊加
+    if (S.fja && row.ja.indexOf(S.fja) < 0) return false;
+    if (S.fzh && row.zh.indexOf(S.fzh) < 0) return false;
+    const f = S.filter;
+    if (f === 'affected') { if (!(S.affected && S.affected.has(row.i))) return false; }
+    else if (f !== 'all') {
+      const st = status(row);
+      if (f === 'todo' && (st.done || st.skip)) return false;
+      if (f === 'done' && !st.done) return false;
+      if (f === 'issue' && !(st.err || st.fmt || st.miss || st.dup)) return false;
+      if (f === 'dup' && !st.dup) return false;
+      if (f === 'note' && !st.note) return false;
+      if (f === 'locked' && !st.lock) return false;
+      if (f === 'proofChanged' && !st.proofChanged) return false;
+      if (f === 'reviewChanged' && !st.reviewChanged) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 把文字畫進元素。marks：檢查結果（決定文字顏色，可懸浮看說明）；extra：版本差異（螢光筆式底色，類名 hl）。
+   * 兩者互不影響，可以疊在同一段文字上。
+   */
+  function paint(el, text, marks, tail, extra, hl) {
+    el.textContent = '';
+    const all = extra && extra.length ? marks.concat(extra) : marks;
+    if (!all.length) { el.append(text + tail); return; }
+    for (const seg of ck.segments(text.length, all)) {
+      const t = text.slice(seg.s, seg.e);
+      const ids = [];
+      let best = PRIO.length, chg = '';
+      for (const k of seg.marks) {
+        if (k >= marks.length) { const c = all[k].cls || hl; if (!chg.includes(c)) chg += ' ' + c; continue; }
+        ids.push(k);
+        best = Math.min(best, PRIO.indexOf(marks[k].type));
+      }
+      if (!ids.length && !chg) { el.append(t); continue; }
+      const span = h('span', { class: (ids.length ? 'mk mk-' + PRIO[best] : '') + chg }, t);
+      if (ids.length) span.dataset.m = ids.join(',');
+      el.append(span);
+    }
+    if (tail) el.append(tail);
+  }
+
+  /** 只讀的舊版文字條：被新版刪掉或改掉的字加刪除標記 */
+  function fillOld(el, label, oldText, newText) {
+    el.textContent = '';
+    el.append(h('span', { class: 'old-label' }, label));
+    for (const seg of BC.tm.diff(newText, oldText)) el.append(seg.diff ? h('span', { class: 'del' }, seg.text) : seg.text);
+  }
+
+  /** 標籤（多半是話者）：同一個名字固定同一個顏色，方便一眼分辨 */
+  function tagPill(tag) {
+    let hash = 2166136261;
+    for (const ch of tag) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619) >>> 0;
+    const len = [...tag].length;
+    const el = h('span', { class: 'tag' + (len > 4 ? ' t5' : len === 4 ? ' t4' : ''), title: tag }, tag);
+    el.style.setProperty('--hue', String(Math.round(((hash % 997) / 997) * 360)));
+    return el;
+  }
+
+  function estimate(row) {
+    const per = stage() === 'review' ? 16 : 24;
+    const lines = (s) => s.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / per)), 0);
+    return Math.max(lines(row.ja), lines(row.zh), 1) * 25 + 16;
+  }
+
+  /** 這一行檢查出的問題，按種類列出；level 是其中最高的級別 */
+  function issues(row, st) {
+    const list = [];
+    if (row.zm.some((m) => m.type === 'err')) list.push('錯詞');
+    if (row.zm.some((m) => m.type === 'kana')) list.push('殘留假名');
+    for (const f of row.fmt) list.push(f);
+    const errs = list.length;
+    if (st.miss) list.push('術語沒照用');
+    if (st.dup) list.push('原文相同的行譯文不一致');
+    // 術語沒照用和相同原文譯文不一致都只是提醒：很多時候是正常的，不和真正的錯誤搶注意力
+    return { list, level: errs ? 'err' : 'info' };
+  }
+
+  /** 原文和譯文中間的狀態列：完成或鎖定、備註、各種提示 */
+  function paintStatus(row) {
+    if (!row.midEl) return;
+    const st = status(row);
+    row.el.classList.toggle('todo', !st.done);
+    row.el.classList.toggle('locked', st.lock);
+    row.el.classList.toggle('skip', st.skip);
+    const el = row.midEl;
+    el.textContent = '';
+    // 四個固定的位置，從左到右：鎖或勾｜抄作業或貼答案｜備註｜檢查出的問題。沒有的位置空著：
+    // 翻譯過程中圖標出現、消失時，別的圖標不會跟著挪，也不會折行把這一行撐高
+    const found = issues(row, st);
+    const slot = (node) => node || h('span', { class: 'ic' });
+    el.append(
+      slot(st.lock ? h('button', { class: 'ic p-lock', dataset: { act: 'lock' }, title: '已鎖定，點擊解鎖（Ctrl+L）', 'aria-label': '已鎖定，點擊解鎖' }, BC.ui.icon('lock'))
+        : st.done ? h('span', { class: 'ic p-done', title: '已翻譯' }, BC.ui.icon('check')) : null),
+      slot(st.mark ? h('span', { class: 'ic p-mark', title: BC.dicts.MARK_TITLE[st.mark] }, BC.ui.icon(st.mark === 'copy' ? 'copy' : 'paste')) : null),
+      slot(st.note ? h('span', { class: 'ic p-note', title: BC.dicts.rowMark(row).rest }, BC.ui.icon('note')) : null),
+      // 檢查出的問題收成一個三角感歎號：紅＝錯誤，藍＝提醒（術語沒照用、相同原文譯文不一致）；
+      // 超過一種時顯示有幾種，鼠標移上去逐條列出
+      slot(found.list.length ? h('span', { class: 'ic p-alert lv-' + found.level, title: found.list.join('\n') },
+        BC.ui.icon('alert'), found.list.length > 1 ? h('b', null, String(found.list.length)) : null) : null));
+  }
+
+  /** 畫譯文格：空格在「顯示原文」時以灰色顯示原文；校對、回看時標出和導入版本的差異 */
+  /** 查找欄正在找的字在這一格裡的位置（只是加底色，不改字寬）。which：'ja' 或 'zh' */
+  function findMarks(row, which) {
+    const f = S.find;
+    if (!f || !f.q || f.scope !== which) return [];
+    const text = row[which], out = [];
+    for (let p = text.indexOf(f.q); p >= 0; p = text.indexOf(f.q, p + f.q.length)) {
+      out.push({ s: p, e: p + f.q.length, cls: f.cur && f.cur.i === row.i && f.cur.s === p ? 'find find-cur' : 'find' });
+    }
+    return out;
+  }
+  const paintJa = (row) => paint(row.jaEl, row.ja, row.jr.marks, '', findMarks(row, 'ja'), '');
+
+  function paintZh(row) {
+    // 正在這一格裡、而且已經把原文刪掉或改掉時，不再把灰色原文畫在輸入框底下
+    const ghost = ghostable(row) && (row.ghosting || !row.focused);
+    row.zhWrap.classList.toggle('ghost', ghost);
+    row.zhWrap.classList.toggle('changed', !!row.changed);
+    if (ghost) paint(row.bd, row.ja, [], TAIL);
+    else if (row.zh === '') paint(row.bd, '', [], TAIL);
+    else paint(row.bd, row.zh, row.zm, TAIL, (row.dm || []).concat(findMarks(row, 'zh')), stage() === 'review' ? 'hl-review' : 'hl-proof');
+    if (row.oldEl) {
+      row.oldEl.hidden = !row.changed;
+      if (row.changed) fillOld(row.oldEl, '初翻', row.zh0, row.zh);
+    }
+  }
+
+  /** 回看階段的「校對稿」列：只讀，顯示初翻到校對的改動。內容在導入時就定了，只需要畫一次。 */
+  function buildProof(row) {
+    const el = h('div', { class: 'c-proof' });
+    const text = h('div', { class: 'ptext' });
+    if (row.v1 !== '' && row.v1 !== row.zh0) {
+      const old = h('div', { class: 'old' });
+      fillOld(old, '初翻', row.v1, row.zh0);
+      paint(text, row.zh0, [], '', diffMarks(row.v1, row.zh0), 'hl-proof');
+      el.classList.add('changed');
+      el.append(old, text);
+    } else {
+      text.textContent = row.zh0;
+      el.append(text);
+    }
+    return el;
+  }
+
+  function renderRow(row) {
+    if (row.rendered) return;
+    row.rendered = true;
+    if (!row.zm) recheck(row);
+    row.midEl = h('div', { class: 'c-st' });
+    row.jaEl = h('div', { class: 'c-ja', lang: 'ja' });
+    row.bd = h('div', { class: 'bd' });
+    row.ta = h('textarea', { spellcheck: 'false', rows: '1', 'aria-label': '第 ' + row.r + ' 行譯文' });
+    row.ta.value = row.zh;
+    row.ta.readOnly = !!row.lock;
+    row.oldEl = stage() === 'proof' ? h('div', { class: 'old', hidden: true }) : null;
+    row.zhWrap = h('div', { class: 'c-zh' }, row.oldEl, h('div', { class: 'edit' }, row.bd, row.ta));
+    paintJa(row);
+    paintZh(row);
+    const cells = [
+      h('div', { class: 'c-no' + (row.r > 9999 ? ' long' : ''), title: '第 ' + row.r + ' 行' }, String(row.r)),   // 行號長時縮小字號，列不用留寬
+      h('div', { class: 'c-who' }, row.tag ? tagPill(row.tag) : null),
+      row.jaEl, row.midEl,
+      stage() === 'review' ? buildProof(row) : null,
+      row.zhWrap,
+    ];
+    row.el.append(...cells.filter(Boolean));
+    row.el.style.minHeight = '';
+    paintStatus(row);
+  }
+
+  function refreshRow(row) {
+    recheck(row);
+    if (!row.rendered) return;
+    if (!row.ghosting && row.ta.value !== row.zh) row.ta.value = row.zh;
+    row.ta.readOnly = !!row.lock;
+    paintZh(row);
+    paintJa(row);
+    paintStatus(row);
+  }
+
+  // ---------- 灰色原文（只是顯示，改過或確認過才成為譯文） ----------
+  /** 進入空格時，把原文放進輸入框供修改；此時它仍不算譯文 */
+  function beginGhost(row) {
+    if (row.ghosting || !row.ta || !ghostable(row)) return;
+    row.ghosting = true;
+    row.ghostSession = true;    // 這次進入時是空格：離開之前，內容只要又變回和原文一模一樣，就仍然算空的
+    row.confirmed = false;
+    row.ta.value = row.ja;
+  }
+  /** 離開這一格：沒有改動就恢復成空格 */
+  function endGhost(row) {
+    row.ghostSession = false;
+    row.confirmed = false;
+    if (!row.ghosting) return;
+    row.ghosting = false;
+    if (row.ta) row.ta.value = row.zh;
+  }
+
+  // ---------- 修改譯文 ----------
+  /**
+   * 以可撤銷（Ctrl+Z）的方式改寫譯文。plan(目前輸入框裡的文字) 返回 { s, e, text }：把 s 到 e 換成 text。
+   * 鎖定的行不能改，返回 false。
+   */
+  function edit(row, plan) {
+    renderRow(row);
+    if (row.lock) { BC.ui.toast('第 ' + row.r + ' 行已鎖定，解鎖後才能修改（點行上的鎖，或按 Ctrl+L）', 'error'); return false; }
+    const ta = row.ta, before = row.zh;
+    row.explicit = true;   // 由按鈕或快捷鍵明確寫入的內容，即使和原文相同也算譯文
+    ta.focus();          // 取得焦點時，空格可能先被放進灰色原文，所以之後才讀目前的文字
+    const cur = ta.value;
+    const p = plan(cur);
+    const s = Math.max(0, Math.min(p.s, cur.length)), e = Math.max(s, Math.min(p.e, cur.length));
+    const expected = cur.slice(0, s) + p.text + cur.slice(e);
+    // 這一行被篩選隱藏時無法取得焦點；此時不能用 execCommand，否則文字會插進別的輸入框
+    if (document.activeElement === ta) {
+      ta.setSelectionRange(s, e);
+      try { document.execCommand('insertText', false, p.text); } catch (_) { /* 改用下面的方式 */ }
+    }
+    if (ta.value !== expected) {
+      ta.value = expected;
+      ta.setSelectionRange(s + p.text.length, s + p.text.length);
+    }
+    if (row.ghosting || row.zh !== ta.value) ta.dispatchEvent(new Event('input', { bubbles: true }));
+    row.explicit = false;
+    // 這一行沒有取得焦點（被篩選隱藏）時不會有「離開格子」的時機，在這裡直接記下修改前的版本
+    if (document.activeElement !== ta && row.zh !== before) S.onCommit(row, before);
+    return true;
+  }
+  const setZh = (row, text) => edit(row, (cur) => ({ s: 0, e: cur.length, text }));
+  const replaceRange = (row, s, e, text) => edit(row, () => ({ s, e, text }));
+  function insertAtCaret(row, text) {
+    // 光標本來就在這一格裡：用輸入框此刻的選區（拖選到格子外面才松手時，記下的位置是舊的）
+    const live = row.ta && document.activeElement === row.ta ? [row.ta.selectionStart, row.ta.selectionEnd] : null;
+    // 格子沒有焦點、看到的是灰色原文（其實是空格）：只放進要插入的字，不能連同整句原文一起存成譯文
+    const blank = !live && ghostable(row);
+    return edit(row, (cur) => {
+      if (blank) return { s: 0, e: cur.length, text };
+      const c = live || (S.active === row && row.caret ? row.caret : [cur.length, cur.length]);
+      return { s: c[0], e: c[1], text };
+    });
+  }
+
+  function onInput(row, ev) {
+    hideTip();   // 文字一變，懸浮說明裡記的位置就過期了
+    BC.pick.close();
+    const ta = row.ta;
+    if (row.lock) { ta.value = row.zh; return; }
+    if (!(ev && String(ev.inputType || '').startsWith('history'))) row.undone = 0;   // 有了新的修改，之前撤銷的那幾步就不能重做了
+    // 連打兩個半角空格：換成一個全角空格（譯文的縮進用全角）。用可撤銷的方式換，Ctrl+Z 會變回兩個半角；輸入法組字中不動
+    if (ev && ev.inputType === 'insertText' && ev.data === ' ' && !ev.isComposing) {
+      const c = ta.selectionStart;
+      if (c >= 2 && ta.selectionEnd === c && ta.value.slice(c - 2, c) === '  ') {
+        ta.setSelectionRange(c - 2, c);
+        let swapped = false;
+        try { swapped = document.execCommand('insertText', false, '\u3000'); } catch (_) { swapped = false; }
+        if (swapped) return;   // 換的那一下自己會再觸發一次輸入事件，後面的處理在那一次裡做
+        ta.setSelectionRange(c, c);
+      }
+    }
+    // 從灰色原文裡把字拖走不算修改：放回原樣
+    if (row.ghosting && ev && ev.inputType === 'deleteByDrag') { ta.value = row.ja; return; }
+    // 灰色原文的界線：這次進入時是空格、又沒有明確確認過，那麼內容只要和原文一模一樣（例如打了字又撤銷、
+    // 輸入法取消組字），就仍然算空的，不會被保存成譯文
+    // 只管「這次進入時是空格」的這一趟：已經存過譯文、離開過的格子，之後改成和原文一樣就是譯文（只有標點的台詞常常如此），不能丟。
+    // 「顯示原文」關著時沒有灰色原文這回事，打出和原文一樣的字就是譯文
+    const stillGhost = !!S.proj.ghost && row.ghostSession && !row.confirmed && !row.explicit && ta.value === row.ja;
+    // 明確寫入的內容和原文一模一樣（確認、複製原文）才算「確認過」；插入術語這類寫入不算，之後撤銷回原文時仍然是空格
+    if (row.explicit && ta.value === row.ja) row.confirmed = true;   // 明確確認過：之後和原文相同就是譯文
+    const was = row.zh;
+    row.ghosting = stillGhost;
+    row.zh = stillGhost ? '' : ta.value;
+    if (row.tmEntry) row.tmEntry.zh = row.zh;
+    // 自己這一行的相似句查詢結果和自己的譯文無關，保持有效；別的行要重新查
+    const cached = row.hitStamp === S.tmStamp;
+    S.tmStamp = (S.tmStamp || 0) + 1;
+    if (cached) row.hitStamp = S.tmStamp;
+    refreshRow(row);
+    if (row.zh !== was) {
+      for (const o of dupOthers(row)) if (o.rendered) paintStatus(o);
+      S.onEdit(row);
+    }
+    if (S.active === row) BC.panel.render(row);
+  }
+
+  function toggleLock(row) {
+    renderRow(row);
+    endGhost(row);
+    row.lock = !row.lock;
+    refreshRow(row);
+    S.onEdit(row);
+    if (S.onLock) S.onLock();   // 篩選裡的「已鎖定」要跟著有沒有鎖定的行出現或消失
+    if (S.active === row) BC.panel.render(row);
+  }
+
+  function setNote(row, text) {
+    row.note = BC.dicts.withMark(row, text);   // text 是使用者寫的那部分；派發的標記留在最前面，刪不掉
+    if (row.rendered) paintStatus(row);
+    S.onEdit(row);
+  }
+
+  function setActive(row) {
+    if (S.active === row) return;
+    if (S.active && S.active.el) S.active.el.classList.remove('active');
+    S.active = row;
+    if (!row) return;
+    row.el.classList.add('active');
+    row.focusValue = row.zh;
+    BC.panel.render(row);
+  }
+
+  function visibleFrom(row, dir) {
+    for (let i = row.i + dir; i >= 0 && i < S.rows.length; i += dir) if (!S.rows[i].el.hidden) return S.rows[i];
+    return null;
+  }
+  function focusRow(row, toEnd) {
+    if (!row) return;
+    if (fill && !row.el.isConnected) fillMore(true);   // 這一行還沒放進頁面：先補完再跳過去
+    renderRow(row);
+    row.el.scrollIntoView({ block: 'nearest' });
+    row.ta.focus({ preventScroll: true });
+    if (toEnd) row.ta.setSelectionRange(row.ta.value.length, row.ta.value.length);
+  }
+
+  /** 光標在螢幕上的位置。底層的上色文字和輸入框逐字對齊，所以用底層文字來量 */
+  function caretRect(row) {
+    const walker = document.createTreeWalker(row.bd, NodeFilter.SHOW_TEXT);
+    let left = row.ta.selectionEnd, node;
+    while ((node = walker.nextNode())) {
+      if (left < node.length) {
+        const range = document.createRange();
+        const rectOf = (from, to) => { range.setStart(node, from); range.setEnd(node, to); const list = range.getClientRects(); return list.length ? list[list.length - 1] : null; };
+        // 先量光標後面那個字的左邊；它是換行（量不到）時改量前面那個字的右邊
+        const next = rectOf(left, left + 1);
+        if (next) return { left: next.left, top: next.top, bottom: next.bottom };
+        const prev = left > 0 ? rectOf(left - 1, left) : null;
+        if (prev) return { left: prev.right, top: prev.top, bottom: prev.bottom };
+        break;
+      }
+      left -= node.length;
+    }
+    const box = row.ta.getBoundingClientRect();
+    return { left: box.left + 8, top: box.top, bottom: box.bottom };
+  }
+
+  /** 在光標處列出這一格原文命中的術語，選一個插入到光標位置 */
+  let pickRow = null, pickTop = 0;   // 術語列表是在哪一格、那一格當時的位置打開的
+  function openTermPick(row) {
+    if (row.lock) { BC.ui.toast('第 ' + row.r + ' 行已鎖定，解鎖後才能修改（點行上的鎖，或按 Ctrl+L）', 'error'); return; }
+    const list = [];
+    for (const t of row.jr.terms) for (const zh of t.zh) list.push({ ja: t.ja, zh, mine: (t.mineZh || []).includes(zh) });
+    if (!list.length) { BC.ui.toast('這一格的原文沒有術語'); return; }
+    hideTip();
+    row.caret = [row.ta.selectionStart, row.ta.selectionEnd];
+    pickRow = row; pickTop = row.ta.getBoundingClientRect().top;
+    BC.pick.open(list, caretRect(row), (item) => insertAtCaret(row, item.zh));
+  }
+
+  function onKeyDown(ev, row) {
+    const { key: pressed, code, ctrlKey, altKey, shiftKey } = ev;
+    const picking = BC.pick.isOpen();
+    if (BC.pick.onKey(ev)) return;
+    // 鎖定的格子打不了字：說一聲為什麼，不然像是工具沒反應
+    if (row.lock && String(pressed).length === 1 && !ctrlKey && !altKey && !ev.metaKey) BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖後才能改');
+    const isL = String(pressed).toLowerCase() === 'l' || code === 'KeyL';
+    // Ctrl+Shift+L：列出這一格的術語（和 Trados 相同）；列表開著時再按一次是關掉
+    if (ctrlKey && shiftKey && !altKey && isL) {
+      ev.preventDefault();
+      if (!picking && !ev.isComposing) openTermPick(row);
+      return;
+    }
+    const go = (dir) => { ev.preventDefault(); const r = visibleFrom(row, dir); if (r) focusRow(r, true); };
+    if (pressed === 'Tab' && !ctrlKey && !altKey) return go(shiftKey ? -1 : 1);
+    if (pressed === 'Enter' && ctrlKey) {
+      // 確認：灰色原文在這一刻才成為譯文（用於譯文本來就和原文相同的行）
+      if (row.ghosting) { row.explicit = true; row.ta.dispatchEvent(new Event('input', { bubbles: true })); row.explicit = false; }
+      return go(shiftKey ? -1 : 1);
+    }
+    if (altKey && pressed === 'ArrowDown') return go(1);
+    if (altKey && pressed === 'ArrowUp') return go(-1);
+    if (ctrlKey && !altKey && !shiftKey && isL) { ev.preventDefault(); toggleLock(row); return; }
+    if (pressed === 'Insert' && ctrlKey) { ev.preventDefault(); setZh(row, row.ja); return; }
+    // Ctrl+1～9：套用右側第 n 個相似句
+    if (ctrlKey && !altKey && !shiftKey && /^[1-9]$/.test(pressed)) {
+      const hit = (row.hits || [])[+pressed - 1];
+      ev.preventDefault();
+      if (hit) setZh(row, hit.zh);
+    }
+  }
+
+  // ---------- 懸浮說明 ----------
+  const keepTip = () => { clearTimeout(tipTimer); tipTimer = 0; };
+  function hideTip() { keepTip(); tipEl.hidden = true; tipId = ''; tipBox = null; }
+  /** 鼠標離開了標記：沒有按鈕的說明立刻收起；有按鈕的留一小段時間。已經在倒計時就不重新計，否則鼠標一直動就一直不消失 */
+  function scheduleHide() {
+    if (tipEl.hidden) return;
+    if (!tipBtns) return hideTip();
+    if (!tipTimer) tipTimer = setTimeout(hideTip, TIP_LINGER);
+  }
+  /** 鼠標是否在標記和說明框之間的縫隙裡（正要移過去點按鈕） */
+  function inGap(x, y) {
+    if (tipEl.hidden || !tipBtns || !tipBox) return false;
+    const t = tipEl.getBoundingClientRect();
+    return x >= t.left && x <= t.right && y >= Math.min(tipBox.bottom, t.bottom) - 1 && y <= Math.max(tipBox.top, t.top) + 1;
+  }
+
+  function showTip(span, row, isZh, mx, my) {
+    const marks = isZh ? row.zm : row.jr.marks;
+    const ids = span.dataset.m.split(',').map(Number);
+    const id = row.i + (isZh ? 'z' : 'j') + span.dataset.m + '@' + span.offsetTop + ',' + span.offsetLeft;
+    keepTip();
+    if (id === tipId && !tipEl.hidden) return;
+    tipId = id;
+    tipBtns = false;
+    tipEl.textContent = '';
+    for (const k of ids) {
+      const m = marks[k];
+      if (!m) continue;
+      const item = h('div', { class: 'tip-item t-' + m.type }, h('div', { class: 'tip-text' }, m.tip));
+      if (isZh && !row.lock && m.type === 'err' && m.choices && m.choices.length) {
+        const count = row.zm.filter((x) => x.type === 'err' && x.word === m.word).length;
+        const btns = h('div', { class: 'tip-btns' });
+        for (const c of m.choices) {
+          btns.append(h('button', { onclick: () => { if (row.zh.slice(m.s, m.e) === m.word) replaceRange(row, m.s, m.e, c); hideTip(); } }, '改為「' + c + '」'));
+          if (count > 1) btns.append(h('button', { onclick: () => { setZh(row, row.zh.split(m.word).join(c)); hideTip(); } }, '本格全部改為「' + c + '」'));
+        }
+        item.append(btns);
+        tipBtns = true;
+      }
+      tipEl.append(item);
+    }
+    if (!tipEl.childNodes.length) return hideTip();
+    tipEl.hidden = false;
+    // 標記折成兩行時，說明框跟著鼠標所在的那一段，不是整塊的外框
+    const r = [...span.getClientRects()].find((b) => mx >= b.left - 1 && mx <= b.right + 1 && my >= b.top - 1 && my <= b.bottom + 1) || span.getBoundingClientRect();
+    tipBox = { top: r.top, bottom: r.bottom };
+    const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+    const x = Math.min(Math.max(8, r.left), window.innerWidth - tw - 8);
+    let y = r.bottom + 4;
+    if (y + th > window.innerHeight - 8) y = Math.max(8, r.top - th - 4);
+    tipEl.style.left = x + 'px';
+    tipEl.style.top = y + 'px';
+  }
+
+  let moveQueued = false, lastMove = null;
+  function onMove(ev) {
+    lastMove = ev;
+    if (moveQueued) return;
+    moveQueued = true;
+    requestAnimationFrame(() => {
+      moveQueued = false;
+      if (!S) return;
+      const { clientX: x, clientY: y } = lastMove;
+      const stack = document.elementsFromPoint(x, y);
+      if (stack.includes(tipEl) || inGap(x, y)) return keepTip();
+      const span = stack.find((el) => el.classList && el.classList.contains('mk') && el.dataset.m);
+      const rowEl = span && span.closest('.row');
+      if (!rowEl || !rowEl.dataset.i) return scheduleHide();
+      showTip(span, S.rows[+rowEl.dataset.i], !!span.closest('.c-zh'), x, y);
+    });
+  }
+
+  // ---------- 對外 ----------
+  // ---------- 列頭上的篩選 ----------
+  const clearBtn = (what) => h('button', { type: 'button', class: 'hx-x', title: '清除這個篩選', dataset: { clear: what } }, '×');
+  /** 原文、譯文列頭：漏斗圖標、目前篩選的字、清除按鈕。點列頭才彈出輸入框 */
+  const colFilter = (field) => [BC.ui.icon('filter'), h('span', { class: 'hx-val' }), clearBtn(field)];
+  let pop = null;
+  const popOutside = (ev) => { if (pop && !pop.contains(ev.target) && !(ev.target.closest && ev.target.closest('.hx'))) closeColPop(); };
+  function closeColPop() {
+    if (!pop) return;
+    pop.remove(); pop = null;
+    document.removeEventListener('mousedown', popOutside, true);
+  }
+  /** 在列頭下面彈出輸入框：輸入一段字，只留下這一列包含它的行（和 Excel 的文字篩選一樣） */
+  function openColPop(cell) {
+    const field = cell.dataset.field, again = pop && pop.dataset.field === field;
+    closeColPop();
+    if (again) return;
+    const box = h('input', { type: 'text', class: 'col-filter', id: 'in-' + field, placeholder: '只看' + cell.dataset.name + '裡有這段字的行', 'aria-label': '篩選' + cell.dataset.name, autocomplete: 'off', spellcheck: 'false' });
+    box.value = S[field] || '';
+    let timer = 0;
+    const apply = () => { clearTimeout(timer); if ((S[field] || '') === box.value) return; S[field] = box.value; S.onFilter(); };
+    box.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 200); });
+    box.addEventListener('keydown', (ev) => { const { key: pressed } = ev; if (ev.isComposing) return; if (pressed === 'Enter' || pressed === 'Escape') { ev.preventDefault(); apply(); closeColPop(); } });
+    const wipe = h('button', { type: 'button', class: 'hx-x', title: '清除這個篩選' }, '×');
+    wipe.addEventListener('click', () => { box.value = ''; apply(); box.focus(); });
+    pop = h('div', { class: 'col-pop', dataset: { field } }, box, wipe);
+    const r = cell.getBoundingClientRect(), width = Math.min(Math.max(r.width, 220), 340);
+    pop.style.width = width + 'px';
+    pop.style.left = Math.max(4, Math.min(r.left + (r.width - width) / 2, innerWidth - width - 4)) + 'px';
+    pop.style.top = r.bottom + 3 + 'px';
+    document.body.append(pop);
+    box.focus(); box.select();
+    document.addEventListener('mousedown', popOutside, true);
+  }
+  /** 列頭上標出這一列正在按什麼字篩選 */
+  function paintHead() {
+    for (const cell of headEl.querySelectorAll('.hx')) {
+      const v = S[cell.dataset.field] || '';
+      cell.classList.toggle('on', !!v);
+      cell.querySelector('.hx-val').textContent = v;
+    }
+  }
+  /** 「空格顯示原文」開關：空格子用灰色顯示原文，還是留空。只是顯示，不動譯文 */
+  function ghostSwitch() {
+    return h('button', { type: 'button', id: 'btn-ghost', class: 'ghost-sw' + (S.proj.ghost ? ' on' : ''), role: 'switch', 'aria-checked': S.proj.ghost ? 'true' : 'false',
+      title: '空格子用灰色顯示原文（只是顯示，不會存成譯文）' }, h('i', { class: 'sw' }), h('span', { class: 'sw-text' }, '空格顯示原文'));
+  }
+
+  function onHeadClick(ev) {
+    if (ev.target.closest('#btn-ghost')) { S.onGhost(); return; }
+    const x = ev.target.closest('[data-clear]');
+    if (x) {
+      const what = x.dataset.clear;
+      if (what === 'speaker') { S.speaker = ''; document.getElementById('speaker').value = ''; }
+      else if (what === 'filter') { S.filter = 'all'; document.getElementById('filter').value = 'all'; }
+      else S[what] = '';
+      closeColPop();
+      S.onFilter();
+      return;
+    }
+    const cell = ev.target.closest('.hx');
+    if (cell) openColPop(cell);
+  }
+
+  function mount(state) {
+    S = state;
+    clearTimeout(fillTimer); fillTimer = 0; fill = null;   // 上一份稿件還沒補完的行不用再補
+    closeColPop();
+    gridEl.textContent = '';
+    hideTip();
+    BC.pick.close();
+    if (io) io.disconnect();
+    const st = stage();
+    wrapEl.className = 'stage-' + st;
+    // 篩選放在列頭上，像 Excel：標籤列選標籤，狀態列選狀態。下拉框本身透明地蓋在列頭上，點列頭就是點它
+    const selTag = document.getElementById('speaker'), selState = document.getElementById('filter');
+    headEl.textContent = '';
+    const heads = [h('div', { class: 'c-no' }, '行'),
+      h('div', { class: 'c-who hf', id: 'hf-tag', title: '按標籤篩選' }, '標籤', BC.ui.icon('filter'), selTag, clearBtn('speaker')),
+      h('div', { class: 'c-ja hx', id: 'hf-ja', title: '按原文裡的字篩選', dataset: { field: 'fja', name: '原文' } }, '原文', colFilter('fja')),
+      h('div', { class: 'c-st hf', id: 'hf-state', title: '按狀態篩選' }, BC.ui.icon('filter'), selState, clearBtn('filter')),
+      st === 'review' ? h('div', { class: 'c-proof' }, '校對稿') : null,
+      h('div', { class: 'c-zh-head hx', id: 'hf-zh', title: '按譯文裡的字篩選', dataset: { field: 'fzh', name: '譯文' } }, st === 'first' ? '譯文' : st === 'proof' ? '校對' : '回看', colFilter('fzh'), st === 'first' ? ghostSwitch() : null)];
+    headEl.append(...heads.filter(Boolean));
+    // 原文完全相同的行歸成一組，用來提示譯文不一致
+    const groups = new Map();
+    for (const row of S.rows) { if (!groups.has(row.ja)) groups.set(row.ja, []); groups.get(row.ja).push(row.i); }
+    S.dups = new Map([...groups].filter(([, list]) => list.length > 1));
+    io = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        if (!en.isIntersecting) continue;
+        renderRow(S.rows[+en.target.dataset.i]);
+        io.unobserve(en.target);
+      }
+    }, { root: gridEl, rootMargin: '900px 0px' });
+    const frag = document.createDocumentFragment();
+    for (const row of S.rows) {
+      row.rendered = false;
+      row.ghosting = false; row.ghostSession = false; row.confirmed = false; row.explicit = false; row.focused = false; row.hitStamp = -1;
+      row.zm = null;
+      row.el = h('div', { class: 'row', dataset: { i: row.i } });
+      row.el.style.minHeight = estimate(row) + 'px';
+    }
+    // 行很多時一次全放進頁面，瀏覽器要算好幾秒、期間界面不能動。所以先放第一批，馬上就能看、能翻，
+    // 其餘的在後台一小批一小批補上。每一行的元素這時都已經建好，篩選、統計不用等
+    for (const row of S.rows.slice(0, FILL_FIRST)) { frag.append(row.el); io.observe(row.el); }
+    gridEl.append(frag);
+    gridEl.scrollTop = 0;
+    if (S.rows.length > FILL_FIRST) { fill = { rows: S.rows, at: FILL_FIRST }; fillTimer = setTimeout(fillMore, 0); }
+  }
+
+  const FILL_FIRST = 400, FILL_CHUNK = 500;
+  let fill = null, fillTimer = 0;
+  /** 把還沒放進頁面的行補上一批；all=true 時一次補完（要跳到後面的行時用） */
+  function fillMore(all) {
+    clearTimeout(fillTimer); fillTimer = 0;
+    if (!fill) return;
+    const end = all === true ? fill.rows.length : Math.min(fill.rows.length, fill.at + FILL_CHUNK);
+    const frag = document.createDocumentFragment();
+    for (; fill.at < end; fill.at++) { const el = fill.rows[fill.at].el; frag.append(el); io.observe(el); }
+    gridEl.append(frag);
+    if (fill.at >= fill.rows.length) fill = null; else fillTimer = setTimeout(fillMore, 0);
+  }
+
+  function init() {
+    gridEl = document.getElementById('grid');
+    headEl = document.getElementById('grid-head');
+    headEl.addEventListener('click', onHeadClick);
+    window.addEventListener('resize', closeColPop);
+    wrapEl = document.getElementById('grid-wrap');
+    tipEl = document.getElementById('tip');
+    const rowOf = (ev) => {
+      if (!S || !(ev.target instanceof HTMLTextAreaElement)) return null;
+      const el = ev.target.closest('.row');
+      return el ? S.rows[+el.dataset.i] : null;
+    };
+    const keepCaret = (ev) => { const r = rowOf(ev); if (r) r.caret = [r.ta.selectionStart, r.ta.selectionEnd]; };
+    gridEl.addEventListener('input', (ev) => { const r = rowOf(ev); if (r) { onInput(r, ev); keepCaret(ev); } });
+    // 鼠標按下的瞬間就把灰色原文放進輸入框，光標才會落在點擊的位置。
+    // 只在光標還不在這一格時做：已經在這一格裡（例如剛把內容刪光）再點一下，不會有「進入格子」的重畫，
+    // 這時放進原文，畫面上看不見，接著打的字會和整句原文一起存下
+    gridEl.addEventListener('mousedown', (ev) => { const r = rowOf(ev); if (r && document.activeElement !== r.ta) beginGhost(r); }, true);
+    // 譯文格不接受鼠標拖放的文字（拖進來、在格子裡拖動挪位置、從格子裡拖走都不行）：拖進灰色原文的空格時，
+    // 瀏覽器會先讓格子取得焦點、放進整句原文，再把拖來的字插進去
+    const noDrag = (ev) => { if (ev.target instanceof HTMLTextAreaElement) { ev.preventDefault(); if (ev.dataTransfer && ev.type !== 'dragstart') ev.dataTransfer.dropEffect = 'none'; } };
+    for (const type of ['dragstart', 'dragenter', 'dragover', 'drop']) gridEl.addEventListener(type, noDrag);
+    // 瀏覽器的撤銷記錄是整頁共用的：這一格沒有可撤銷的內容時，Ctrl+Z 會去改別的格子，畫面還不跟過去。
+    // 只允許撤銷、重做發生在光標所在的輸入框裡
+    // 而且在譯文格裡，只能撤銷「這一趟進入之後」的修改：格子的內容會被程序換掉（放進、收回灰色原文），
+    // 瀏覽器記的更早的撤銷步驟是照舊內容記的，套到現在的內容上會拼出「原文＋舊譯文」這種東西並存下來。
+    // 內容已經回到進入時的樣子，就說明這一趟的修改都撤完了，再撤就是更早的步驟：攔住。
+    // 重做同理：只允許重做這一趟裡剛撤銷的那幾步
+    document.addEventListener('beforeinput', (ev) => {
+      const type = String(ev.inputType || '');
+      if (!type.startsWith('history')) return;
+      if (ev.target !== document.activeElement) { ev.preventDefault(); return; }
+      const r = rowOf(ev);
+      if (!r) return;   // 查找框、備註框、對話框裡的輸入框不管
+      if (type === 'historyUndo') {
+        if (r.ta.value === r.startValue) { ev.preventDefault(); BC.ui.toast('這一格沒有可以撤銷的修改了。要找回以前的譯文，用右側的「歷史版本」'); } else r.undone = (r.undone || 0) + 1;
+      } else if (!(r.undone > 0)) ev.preventDefault();
+      else r.undone--;
+    }, true);
+    gridEl.addEventListener('focusin', (ev) => {
+      const r = rowOf(ev);
+      if (!r) return;
+      // 切到別的窗口再切回來：還是同一趟，不重新開始
+      const back = r.away && r.focused && S.active === r;
+      r.away = false;
+      if (back) return;
+      r.focused = true; setActive(r); beginGhost(r); paintZh(r);
+      r.startValue = r.ta.value;     // 這一趟進入時輸入框裡的內容：撤銷最多退回到這裡
+      r.undone = 0;
+    });
+    gridEl.addEventListener('focusout', (ev) => {
+      const r = rowOf(ev);
+      if (!r) return;
+      keepCaret(ev);
+      // 只是整個窗口失去焦點（切去查字典），光標其實還在這一格：不算離開。
+      // 算離開的話，灰色原文上打了字又想撤銷時，撤回原文會被當成譯文存下
+      if (document.activeElement === r.ta) { r.away = true; return; }
+      r.away = false;
+      BC.pick.close();
+      r.focused = false;
+      endGhost(r);
+      paintZh(r);
+      if (r.focusValue !== undefined && r.focusValue !== r.zh) { S.onCommit(r, r.focusValue); r.focusValue = r.zh; }
+    });
+    gridEl.addEventListener('keydown', (ev) => { const r = rowOf(ev); if (r) onKeyDown(ev, r); });
+    gridEl.addEventListener('keyup', keepCaret);
+    gridEl.addEventListener('mouseup', keepCaret);
+    gridEl.addEventListener('click', (ev) => {
+      const el = ev.target.closest && ev.target.closest('.row');
+      if (!el || !S || ev.target instanceof HTMLTextAreaElement) return;
+      const r = S.rows[+el.dataset.i];
+      renderRow(r);
+      setActive(r);
+      if (ev.target.closest('[data-act=lock]')) toggleLock(r);
+    });
+    gridEl.addEventListener('mousemove', onMove);
+    gridEl.addEventListener('mouseleave', scheduleHide);
+    // 表格滾動時收起術語列表。但只在那一格真的動了才收：跳到某一行時表格會自己滾一下，
+    // 那次滾動的通知來得晚，緊接著按 Ctrl+Shift+L 打開的列表會被它誤關
+    gridEl.addEventListener('scroll', () => {
+      hideTip();
+      if (BC.pick.isOpen() && pickRow && pickRow.ta && Math.abs(pickRow.ta.getBoundingClientRect().top - pickTop) < 1) return;
+      BC.pick.close();
+    }, { passive: true });
+    tipEl.addEventListener('mouseenter', keepTip);
+    tipEl.addEventListener('mouseleave', scheduleHide);
+  }
+
+  /** 套用篩選與搜索，並讓看得見的行隔行變色。返回顯示的行數 */
+  function applyFilter() {
+    paintHead();
+    let shown = 0;
+    for (const row of S.rows) {
+      const ok = matches(row);
+      if (row.el.hidden === ok) row.el.hidden = !ok;
+      if (!ok) continue;
+      row.el.classList.toggle('alt', shown % 2 === 1);
+      shown++;
+    }
+    return shown;
+  }
+
+  /** 詞庫更新後全部重查 */
+  /** 「顯示原文」開關變了：把已經畫出來的空格子重畫一遍（只是顯示，不動譯文） */
+  function repaintGhost() {
+    for (const row of S.rows) {
+      if (!row.rendered) continue;
+      if (row.ghosting && !ghostable(row)) endGhost(row);
+      paintZh(row);
+    }
+    const sw = document.getElementById('btn-ghost');
+    if (sw) { sw.classList.toggle('on', !!S.proj.ghost); sw.setAttribute('aria-checked', S.proj.ghost ? 'true' : 'false'); }
+  }
+
+  /** 查找的字或目前停在的那一處變了：重畫已經畫出來的格子裡的底色 */
+  function repaintFind() {
+    for (const row of S.rows) if (row.rendered) { paintJa(row); paintZh(row); }
+  }
+  /** 把某一行滾到看得見的地方並設為目前這一行，但不把光標放進去（查找時光標要留在查找框裡） */
+  function showRow(row) {
+    if (fill && !row.el.isConnected) fillMore(true);
+    renderRow(row);
+    row.el.scrollIntoView({ block: 'center' });
+    setActive(row);
+  }
+
+  function recheckAll() {
+    for (const row of S.rows) { row.zm = null; if (row.rendered) refreshRow(row); }
+    if (S.active) BC.panel.render(S.active);
+  }
+
+  function stats() {
+    let done = 0, issue = 0, skip = 0, errs = 0;
+    for (const row of S.rows) {
+      const st = status(row);
+      if (st.skip) skip++;
+      else if (st.done) done++;
+      if (st.err || st.fmt || st.miss || st.dup) issue++;
+      if (st.err || st.fmt) errs++;   // 紅色的錯誤（錯詞、殘留假名、格式），不含藍色的提醒
+    }
+    return { total: S.rows.length - skip, done, issue, skip, errs };
+  }
+
+  BC.grid = { tagPill, init, mount, applyFilter, recheckAll, repaintGhost, repaintFind, showRow, stats, status, dupOthers, setZh, insertAtCaret, replaceRange, toggleLock, setNote, focusRow, renderRow, refreshRow };
+})(globalThis.BC = globalThis.BC || {});

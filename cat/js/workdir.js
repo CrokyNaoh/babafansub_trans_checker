@@ -1,0 +1,141 @@
+// 存檔文件夾：使用者第一次使用時選一次，之後每份稿件的進度（CSV）和導入時的表格副本都自動存在這裡，
+// 打開工具時也從這裡列出稿件。瀏覽器裡只記「這個文件夾在哪」，稿件本身以文件夾裡的文件為準。
+(function (BC) {
+  'use strict';
+  const KEY = 'workDir';
+  const CSV = '_譯文.csv';      // 進度文件：<稿件名>_譯文.csv
+  const SRC = '_原表.xlsx';     // 導入時的表格副本：<稿件名>_原表.xlsx（導出時用）
+  const supported = typeof window !== 'undefined' && !!window.showDirectoryPicker;
+  const cancelled = (e) => e && e.name === 'AbortError';
+  const RW = { mode: 'readwrite' };
+  let dir = null, granted = false;
+
+  /** 文件名裡不能出現的字符換成底線 */
+  const safeName = (name) => String(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
+
+  async function allowed(ask) {
+    if (!dir) return false;
+    try {
+      if ((await dir.queryPermission(RW)) === 'granted') return true;
+      return ask ? (await dir.requestPermission(RW)) === 'granted' : false;
+    } catch (e) { return false; }
+  }
+
+  /** 讀出上次選的文件夾（重開瀏覽器後可能還要再點一次允許） */
+  async function load() {
+    try { dir = (supported && (await BC.store.get('kv', KEY))) || null; } catch (e) { dir = null; }
+    granted = await allowed(false);
+    return state();
+  }
+
+  /** 讓使用者選擇存檔文件夾；取消時返回 false。必須由點擊觸發。 */
+  async function choose() {
+    let picked;
+    try { picked = await window.showDirectoryPicker({ id: 'babacat', mode: 'readwrite' }); }
+    catch (e) { if (cancelled(e)) return false; throw e; }
+    // 確實拿到讀寫許可之後才換過去；沒拿到就維持原來的文件夾
+    let ok = false;
+    try { ok = (await picked.queryPermission(RW)) === 'granted' || (await picked.requestPermission(RW)) === 'granted'; } catch (e) { ok = false; }
+    if (!ok) return false;
+    await BC.store.put('kv', picked, KEY);
+    dir = picked;
+    granted = true;
+    return true;
+  }
+
+  /** 對已經選過的文件夾重新請求讀寫許可。必須由點擊觸發。 */
+  async function grant() {
+    granted = await allowed(true);
+    return granted;
+  }
+
+  const state = () => ({ supported, has: !!dir, granted: !!dir && granted, name: dir ? dir.name : '' });
+  const ready = () => !!dir && granted;
+  const need = () => { if (!ready()) throw new Error('存檔文件夾還沒有準備好，請先在首頁選擇或允許使用存檔文件夾'); };
+
+  /** 文件夾裡的稿件（按最後保存時間，新的在前） */
+  async function list() {
+    need();
+    const out = [];
+    for await (const [name, entry] of dir.entries()) {
+      if (entry.kind !== 'file' || !name.endsWith(CSV)) continue;
+      let modified = 0, size = 0;
+      try { const f = await entry.getFile(); modified = f.lastModified; size = f.size; } catch (e) { continue; }
+      if (size) out.push({ name: name.slice(0, -CSV.length), fileName: name, handle: entry, modified });
+    }
+    return out.sort((a, b) => b.modified - a.modified);
+  }
+
+  const csvName = (name) => safeName(name) + CSV;
+  const srcName = (name) => safeName(name) + SRC;
+
+  /** 某份稿件的進度文件。create=false 時不存在返回 null。 */
+  async function csv(name, create) {
+    need();
+    try { return await dir.getFileHandle(csvName(name), { create: !!create }); }
+    catch (e) { if (!create && e && e.name === 'NotFoundError') return null; throw e; }
+  }
+
+  /** 進度文件是否已經存在而且有內容 */
+  async function used(name) {
+    const handle = await csv(name, false);
+    if (!handle) return false;
+    return (await handle.getFile()).size > 0;
+  }
+
+  async function writeBytes(fileName, buf) {
+    const handle = await dir.getFileHandle(fileName, { create: true });
+    const w = await handle.createWritable();
+    try { await w.write(buf); await w.close(); }
+    catch (e) { try { await w.abort(); } catch (_) { /* 已關閉 */ } throw e; }
+  }
+  const sameBytes = (a, b) => { const x = new Uint8Array(a), y = new Uint8Array(b); if (x.length !== y.length) return false; for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true; };
+
+  /** 把導入的表格存一份副本，之後導出時不用再去找原來的文件。
+   *  同名的副本已經存在而且內容不同（以前導入過另一版表格）：先把舊的另存成帶時間的名字，不直接蓋掉。 */
+  async function saveSource(name, buf, stamp) {
+    need();
+    const old = await readSource(name);
+    if (old && old.byteLength) {
+      if (sameBytes(old, buf)) return;
+      await writeBytes(safeName(name) + '_原表_' + (stamp || Date.now()) + '.xlsx', old);
+    }
+    await writeBytes(srcName(name), buf);
+  }
+
+  /** 在存檔文件夾裡原樣存一份文件（覆蓋進度文件之前用來保住它原本的內容） */
+  async function saveCopy(fileName, buf) {
+    need();
+    // 同名的已經存在就換一個名字，不能把更早保住的那一份蓋掉
+    const dot = fileName.lastIndexOf('.');
+    const base = dot > 0 ? fileName.slice(0, dot) : fileName, ext = dot > 0 ? fileName.slice(dot) : '';
+    for (let k = 1; k < 100; k++) {
+      const name = k === 1 ? fileName : base + '_' + k + ext;
+      try { await dir.getFileHandle(name); }
+      catch (e) { if (!(e && e.name === 'NotFoundError')) throw e; await writeBytes(name, buf); return name; }
+    }
+    throw new Error('存檔文件夾裡同名的文件太多了，請先整理一下');
+  }
+
+  /** 找一個還沒被用掉的稿件名（文件夾裡已有同名進度文件時在後面加序號） */
+  async function freeName(name) {
+    if (!(await used(name))) return name;
+    for (let k = 2; k < 100; k++) if (!(await used(name + '_' + k))) return name + '_' + k;
+    throw new Error('存檔文件夾裡同名的稿件太多了，請先整理一下');
+  }
+
+  /** 讀出表格副本；沒有時返回 null */
+  async function readSource(name) {
+    if (!ready()) return null;
+    try { return await (await (await dir.getFileHandle(srcName(name))).getFile()).arrayBuffer(); }
+    catch (e) { return null; }
+  }
+
+  /** 某個文件是不是直接放在存檔文件夾裡（子文件夾裡的不算：列表不會列出它們） */
+  async function owns(handle) {
+    if (!dir || !handle) return false;
+    try { const where = await dir.resolve(handle); return !!where && where.length === 1; } catch (e) { return false; }
+  }
+
+  BC.workdir = { supported, load, choose, grant, state, ready, list, csv, used, freeName, saveSource, readSource, saveCopy, owns, csvName, srcName, safeName };
+})(globalThis.BC = globalThis.BC || {});

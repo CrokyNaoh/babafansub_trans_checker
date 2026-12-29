@@ -252,9 +252,12 @@ def shared_dict_response(payload, status=200):
     return resp
 
 
-@app.route('/api/dict/err', methods=['GET'])
-def shared_err_dict():
-    """錯詞庫：公開只讀，供本機翻譯工具定期獲取"""
+@app.route('/api/tool/project/<project_id>/<key>/errdict', methods=['GET'])
+def tool_err_dict(project_id, key):
+    """錯詞庫：供本機翻譯工具定期獲取。全組共用一份，但不對外公開，要帶一個項目和它的密鑰才給"""
+    # 項目不存在和密鑰不對返回同樣的結果，不讓人藉此試出有哪些項目
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or PROJECTS.get(project_id) is None:
+        return shared_dict_response({'error': 'not found'}, 404)
     return shared_dict_response(ERR_DICT_FULL)
 
 

@@ -1,0 +1,149 @@
+// 右側面板：目前這一行的提示、備註、相同原文的其他行、術語、相似句、參考譯文、歷史版本。
+(function (BC) {
+  'use strict';
+  const { h } = BC.ui;
+  const ck = BC.checker;
+  let S = null, el = null, seq = 0;
+
+  const section = (title, ...kids) => h('section', null, h('h4', null, title), kids);
+  const pct = (score) => Math.floor(score * 100) + '%';
+  // 面板上的按鈕按下時不搶走譯文格的焦點，光標位置才不會跑掉
+  const keepFocus = { onmousedown: (ev) => ev.preventDefault() };
+  const btn = (cls, text, onclick, title) => h('button', Object.assign({ class: cls, onclick, title }, keepFocus), text);
+
+  function termList(row) {
+    const { terms, trans } = row.jr;
+    // 選中原文裡的一個詞再點，就把它帶進登記框
+    const addBtn = btn('mini', '新增本地術語', () => {
+      // 選中的字可以跨行：術語比對時不看換行和全角空格，所以帶進去的也去掉
+      const sel = BC.checker.clean(String(getSelection() || '')).trim();
+      BC.dialogs.addTerm(row, sel && BC.checker.clean(row.ja).includes(sel) ? sel : '');
+    }, '把這一行裡遇到的詞加成自己的本地術語（先選中原文裡的詞再點，會自動帶進去）');
+    return section(['術語', addBtn],
+      terms.map((t) => h('div', { class: 'term' + (t.used === false ? ' miss' : '') },
+        h('span', { class: 'term-ja', lang: 'ja' }, t.ja),
+        h('span', { class: 'term-zh' }, t.zh.map((z, k) => [k ? ' / ' : '', btn('link', z, () => BC.grid.insertAtCaret(row, z), '插入到光標位置（用鍵盤選：Ctrl+Shift+L）'), (t.mineZh || []).includes(z) ? h('i', { class: 'mine-mark', title: '本地術語' }) : null])),
+        t.note ? h('span', { class: 'note' }, t.note) : null,
+        t.used === false ? h('span', { class: 'flag' }, '未照用') : null
+      )),
+      trans.map((t) => h('div', { class: 'term trans' }, h('span', { class: 'term-ja', lang: 'ja' }, t.word), h('span', { class: 'term-zh' }, t.desc), h('span', { class: 'note' }, '易塞翻詞')))
+    );
+  }
+
+  function issueList(row) {
+    const seen = new Set();
+    const items = [];
+    for (const m of row.zm) {
+      if (m.type !== 'err' || seen.has(m.word)) continue;
+      seen.add(m.word);
+      items.push(h('div', { class: 'issue err' }, m.tip,
+        row.lock ? null : m.choices.map((c) => btn('mini', '改為「' + c + '」', () => BC.grid.setZh(row, row.zh.split(m.word).join(c))))));
+    }
+    if (row.zm.some((m) => m.type === 'kana')) items.push(h('div', { class: 'issue err' }, '殘留假名'));
+    for (const f of row.fmt) items.push(h('div', { class: 'issue fmt' }, f));
+    return items.length ? section('檢查', items) : null;
+  }
+
+  /** 稿件裡原文完全相同的其他行：譯文不一樣的排前面並標出 */
+  function dupList(row) {
+    const others = BC.grid.dupOthers(row);
+    if (!others.length) return null;
+    const differs = (o) => row.zh !== '' && o.zh !== '' && o.zh !== row.zh;
+    const sorted = others.slice().sort((a, b) => differs(b) - differs(a) || a.i - b.i).slice(0, 8);
+    return section('相同原文的其他行（共 ' + others.length + ' 行）', sorted.map((o) => h('div', { class: 'sim' + (differs(o) ? ' conflict' : '') },
+      h('div', { class: 'sim-head' }, h('b', { class: differs(o) ? '' : 'full' }, differs(o) ? '譯文不同' : o.zh === '' ? '未翻譯' : row.zh === '' ? '已翻譯' : '譯文相同'),
+        btn('link', '第 ' + o.r + ' 行', () => BC.app.jumpTo(o.i), '跳到這一行'),
+        o.zh !== '' && o.zh !== row.zh && !row.lock ? btn('mini', '套用', () => BC.grid.setZh(row, o.zh)) : null),
+      h('div', { class: 'sim-zh' }, o.zh || '（空）'))));
+  }
+
+  function noteBox(row) {
+    const box = h('textarea', { class: 'note-box', rows: '2', placeholder: '備註、疑問（導出時會寫進表格的備註列，負責人和搭檔都看得到）', 'aria-label': '備註' });
+    const mk = BC.dicts.rowMark(row);
+    box.value = mk.rest;
+    box.addEventListener('input', () => BC.grid.setNote(row, box.value));
+    return section('備註', mk.kind ? h('div', { class: 'mark-chip' }, BC.ui.icon(mk.kind === 'copy' ? 'copy' : 'paste'), BC.dicts.MARK_TITLE[mk.kind]) : null, box);
+  }
+
+  function similar(row) {
+    const box = h('div', { class: 'sim-box' });
+    const show = (hits) => {
+      box.textContent = '';
+      if (!hits.length) { box.append(h('div', { class: 'muted' }, '沒有相似度 60% 以上的句子')); return; }
+      const q = BC.tm.norm(row.ja);
+      hits.forEach((hit, k) => {
+        box.append(h('div', { class: 'sim' },
+          h('div', { class: 'sim-head' }, h('b', { class: hit.score === 1 ? 'full' : '' }, pct(hit.score)),
+            hit.row != null ? btn('link', hit.src, () => BC.app.jumpTo(hit.row), '跳到這一行') : h('span', { class: 'muted' }, hit.src),
+            row.lock ? null : btn('mini', '套用', () => BC.grid.setZh(row, hit.zh), 'Ctrl+' + (k + 1))),
+          h('div', { class: 'sim-ja', lang: 'ja' }, hit.score === 1 ? hit.ja : BC.tm.diff(q, hit.ja).map((p) => (p.diff ? h('mark', null, p.text) : p.text))),
+          h('div', { class: 'sim-zh' }, hit.zh)
+        ));
+      });
+    };
+    // 這一行自己打字時，查詢結果不會變，直接用上次的，不必每按一鍵都重查
+    if (row.hits && row.hitStamp === S.tmStamp) { show(row.hits); return section('相似句', box); }
+    box.append(h('div', { class: 'muted' }, '查詢中…'));
+    const my = ++seq;
+    setTimeout(() => {
+      if (my !== seq) return;
+      row.hits = S.tm.query(row.ja, { min: 0.6, limit: 6, skip: (e) => e === row.tmEntry });
+      row.hitStamp = S.tmStamp;
+      show(row.hits);
+    }, 0);
+    return section('相似句', box);
+  }
+
+  function history(row) {
+    const box = h('div');
+    const show = BC.ui.guard(async () => {
+      const list = (await BC.store.history(S.proj.id, row.i)).reverse().slice(0, 15);
+      box.textContent = '';
+      if (!list.length) { box.append(h('div', { class: 'muted' }, '這一行還沒有修改記錄')); return; }
+      for (const rec of list) {
+        box.append(h('div', { class: 'hist' },
+          h('div', { class: 'sim-head' }, h('span', { class: 'muted' }, BC.ui.fmtTime(rec.t)), row.lock ? null : btn('mini', '還原', () => BC.grid.setZh(row, rec.zh))),
+          h('div', { class: 'sim-zh' }, rec.zh || '（空白）')));
+      }
+    });
+    return section('歷史版本', btn('link', '顯示這一行的修改記錄', show), box);
+  }
+
+  function render(row) {
+    if (!el) return;
+    // 正在寫備註時，別處引起的重畫不能打斷輸入：重畫後把焦點放回備註框
+    const old = row && document.activeElement && document.activeElement.classList.contains('note-box') ? document.activeElement : null;
+    const caret = old ? [old.selectionStart, old.selectionEnd] : null;
+    const scroll = el.scrollTop;
+    el.textContent = '';
+    if (!row) { el.append(h('div', { class: 'muted pad' }, '點擊任一行開始')); return; }
+    const m = ck.measure(row.zh), mj = ck.measure(row.ja);
+    const limit = S.proj.limit, lineLimit = S.proj.lineLimit;
+    const parts = [
+      h('div', { class: 'p-head' }, h('b', null, '第 ' + row.r + ' 行'), row.tag ? BC.grid.tagPill(row.tag) : null, row.file ? h('span', { class: 'muted' }, row.file) : null),
+      // 最長一行的字數 × 行數；超過上限時譯文那一行變紅，具體超了什麼在下面的提示裡
+      h('div', { class: 'p-meta' }, '原文：' + mj.maxLine + '字×' + mj.lines + '行'),
+      h('div', { class: 'p-meta' + ((limit && m.total > limit) || (lineLimit && m.maxLine > lineLimit) ? ' over' : '') }, '譯文：' + m.maxLine + '字×' + m.lines + '行'),
+      h('div', { class: 'p-actions' },
+        row.lock ? null : btn('mini', '複製原文到譯文', () => BC.grid.setZh(row, row.ja), 'Ctrl+Insert'),
+        btn('mini', row.lock ? '解鎖這一行' : '鎖定這一行', () => BC.grid.toggleLock(row), 'Ctrl+L')),
+      row.lock ? h('div', { class: 'lock-note' }, '已鎖定，解鎖後才能修改。') : null,
+      issueList(row),
+      // 長度固定的放前面（備註、歷史版本、術語），會很長的列表（相同原文的其他行、相似句）放後面
+      noteBox(row),
+      history(row),
+      termList(row),
+      row.dup && !(BC.dicts.rowMark(row).kind && !BC.dicts.rowMark(row).head) ? section('重複標記', h('div', { class: 'sim-zh' }, row.dup)) : null,
+      row.ref ? section('參考譯文', h('div', { class: 'sim' },
+        h('div', { class: 'sim-head' }, h('span', { class: 'muted' }, '僅供參考'), row.lock ? null : btn('mini', '套用', () => BC.grid.setZh(row, row.ref))),
+        h('div', { class: 'sim-zh' }, row.ref))) : null,
+      dupList(row),
+      similar(row),
+    ];
+    el.append(...parts.filter(Boolean));
+    el.scrollTop = scroll;
+    if (caret) { const box = el.querySelector('.note-box'); if (box) { box.focus(); box.setSelectionRange(caret[0], caret[1]); } }
+  }
+
+  BC.panel = { init(state) { S = state; el = document.getElementById('panel'); render(null); }, setState(state) { S = state; }, render };
+})(globalThis.BC = globalThis.BC || {});

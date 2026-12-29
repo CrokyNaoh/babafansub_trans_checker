@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>霸霸組譯稿台</title>
+<!--ICON-->
+<!--CSS-->
+</head>
+<body data-theme="b">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-logo" viewBox="0 0 64 64"><path d="M13 0h31l20 20v31a13 13 0 0 1-13 13H13A13 13 0 0 1 0 51V13A13 13 0 0 1 13 0z" fill="#2c4a7c"/><path d="M44 0l20 20H52a8 8 0 0 1-8-8z" fill="#e0527a"/><text x="30" y="48" text-anchor="middle" font-family="'Noto Serif CJK TC','PMingLiU','Songti TC',serif" font-weight="700" font-size="40" fill="#fff">霸</text></symbol>
+<symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16l-6 7v5l-4 2v-7z"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-note" viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></symbol>
+<symbol id="i-import" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5M12 6.5c2-1.5 5-2 8.5-1.5v13c-3.5-.5-6.5 0-8.5 1.5M12 6.5v13"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13M6.5 12.5L12 18l5.5-5.5"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.3"/></symbol>
+<symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6"/></symbol>
+<symbol id="i-find" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.3 2.3c-.7.4-1 .9-1 1.7M12 16.6v.1"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="8" width="11" height="12" rx="1.5"/><path d="M5 16V5.5A1.5 1.5 0 0 1 6.5 4H15"/></symbol>
+<symbol id="i-paste" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="1.5"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></symbol>
+<symbol id="i-ref" viewBox="0 0 24 24"><path d="M6 4h9l4 4v12H6zM14 4v5h5M9 13h7M9 16.5h5"/></symbol>
+<symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z" fill="currentColor"/></symbol>
+<symbol id="i-open" viewBox="0 0 24 24"><path d="M4 7a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/></symbol>
+</defs></svg>
+<header id="bar">
+  <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
+  <button id="btn-projects" class="proj" title="切換或管理稿件"><span id="proj-name">霸霸組譯稿台</span><span id="stage-badge" class="badge" hidden></span><i class="caret"></i></button>
+  <span class="only-proj tools">
+    <button id="btn-export" class="tb" title="把譯文寫進一份新的 Excel（原文件不變）"><svg class="i"><use href="#i-export"/></svg>導出</button>
+    <button id="btn-find" class="tb" title="查找和替換（Ctrl+F）"><svg class="i"><use href="#i-find"/></svg>查找替換</button>
+    <button id="btn-dicts" class="tb"><svg class="i"><use href="#i-book"/></svg>詞庫</button>
+    <button id="btn-tm" class="tb"><svg class="i"><use href="#i-db"/></svg>記憶庫</button>
+    <button id="btn-ref" class="tb"><svg class="i"><use href="#i-ref"/></svg>參考譯文</button>
+  </span>
+  <span class="spacer"></span>
+  <span class="only-proj group">
+    <!-- 這兩個下拉在打開稿件後會挪到表頭：標籤列和狀態列的表頭上，像 Excel 那樣在列頭篩選 -->
+    <span id="filter-home" hidden><select id="speaker" aria-label="只看某個標籤"></select>
+    <select id="filter" aria-label="按狀態篩選">
+      <option value="all">全部</option>
+      <option value="todo">未翻譯</option>
+      <option value="done">已翻譯</option>
+      <option value="issue">有提示</option>
+      <option value="dup">相同原文譯文不一致</option>
+      <option value="note">有備註</option>
+      <option value="locked" hidden>已鎖定</option>
+      <option value="proofChanged" hidden>校對改過的行</option>
+      <option value="reviewChanged" hidden>回看改過的行</option>
+      <option value="affected" hidden>術語有變動</option>
+    </select></span>
+  </span>
+  <button id="btn-theme" class="tb" title="切換外觀"><svg class="i"><use href="#i-theme"/></svg></button>
+  <button id="btn-help" class="tb" title="使用說明和快捷鍵"><svg class="i"><use href="#i-help"/></svg></button>
+</header>
+<div id="status" class="only-proj-block">
+  <div id="meter"><div id="meter-fill"></div></div>
+  <span id="progress"></span>
+  <span id="shown"></span>
+  <!-- 跳轉都收在這裡：按行號，或跳到下一處未翻譯／抄作業／貼答案 -->
+  <span id="jump"><b>跳到</b>
+    <span class="jump-row"><button id="btn-goto" class="mini" title="跳到指定的行（Ctrl+G）">行號…</button>
+      <span id="goto-pop" hidden>跳到第 <input id="goto-row" type="text" inputmode="numeric" autocomplete="off" aria-label="行號"> 行　<kbd>Enter</kbd></span></span>
+    <button id="btn-next-todo" class="mini" title="跳到下一個還沒翻譯的格子"><svg class="i"><use href="#i-down"/></svg>未翻譯</button>
+    <button id="btn-next-copy" class="mini" hidden title="跳到下一處標了「回看去抄作業」的地方"><svg class="i"><use href="#i-down"/></svg>抄作業</button>
+    <button id="btn-next-paste" class="mini" hidden title="跳到下一處標了「回看去貼答案」的地方"><svg class="i"><use href="#i-down"/></svg>貼答案</button>
+  </span>
+  <span class="spacer"></span>
+  <button id="saved" class="saved"></button>
+</div>
+<!-- 查找和替換：打開時在這裡展開一行，不擋表格。查找是跳到下一處，不藏行 -->
+<div id="findbar" class="only-proj-block" hidden>
+  <span class="seg"><button data-scope="ja">原文</button><button data-scope="zh">譯文</button><button data-scope="note">備註</button></span>
+  <label>查找 <input id="find-q" type="text" autocomplete="off" spellcheck="false"></label>
+  <button id="find-prev" class="mini" title="上一處（Shift+Enter）">↑</button><button id="find-next" class="mini" title="下一處（Enter）">↓</button>
+  <span id="find-count"></span>
+  <label>替換為 <input id="find-to" type="text" autocomplete="off" spellcheck="false"></label>
+  <button id="find-one" class="mini" title="把目前停在的這一處換掉，然後跳到下一處">替換這一處</button><button id="find-all" class="mini primary" title="把看得見的行裡找到的全部換掉；鎖定的格子不改">全部替換</button>
+  <span id="find-note" hidden></span>
+  <span class="spacer"></span>
+  <button id="find-close" class="x" title="關閉（Esc）">×</button>
+</div>
+<main>
+  <div id="blocker" hidden><div class="blocker-box"><div id="blocker-text"></div><button id="blocker-btn" class="primary"></button></div></div>
+  <div id="welcome">
+    <div class="hero">
+      <svg class="logo big" aria-hidden="true"><use href="#i-logo"/></svg>
+      <div class="hero-btns">
+        <button id="btn-workdir" class="primary big" hidden><svg class="i"><use href="#i-open"/></svg><span id="btn-workdir-text">選擇存檔文件夾</span></button>
+        <button id="btn-import2" class="primary big" hidden><svg class="i"><use href="#i-import"/></svg>導入 Excel</button>
+      </div>
+      <div id="wd-hint" class="wd-hint" hidden>進度和導入的表格會自動保存在這個文件夾裡，只需要選這一次。建議新建一個空文件夾（例如「霸霸組譯稿」）；瀏覽器問能不能編輯裡面的文件時，請點允許。</div>
+      <div id="wd-line" class="wd-line" hidden><span id="wd-name"></span><button id="btn-wd-change" class="link">改用別的文件夾</button></div>
+      <div id="wd-list" class="wd-list" hidden></div>
+      <div id="wd-old" class="wd-line" hidden><span id="wd-old-text"></span><button id="btn-wd-old" class="link">查看</button></div>
+    </div>
+  </div>
+  <div id="work">
+    <div id="grid-wrap">
+      <div class="row head" id="grid-head"></div>
+      <div id="grid"></div>
+      <div id="grid-empty" hidden>沒有符合篩選的行。<button type="button" id="btn-empty-clear" class="link">清除篩選</button></div>
+    </div>
+    <aside id="panel"></aside>
+  </div>
+</main>
+<footer id="dict-info"></footer>
+<div id="tip" hidden></div>
+<div id="toasts"></div>
+<!--JS-->
+</body>
+</html>

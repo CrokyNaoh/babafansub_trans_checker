@@ -1,13 +1,38 @@
 __pycache__/
-# 含真实 IP/路径的本地部署配置，从 template 复制维护
-deploy.env
-nginx.conf
+.pytest_cache/
 venv/
+
+# 含真实 IP/路径的本地部署配置，从 template 复制维护。连同各种备份副本一起挡住，只放行模板
+deploy.env*
+!deploy.env.template
+nginx.conf*
+!nginx.conf.template
+
+# 环境变量文件、密钥、证书：任何位置都不入库
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.htpasswd
+
+# 备份和临时副本：常常是上面那些文件或数据文件的拷贝
+*.bak
+*.orig
+*.swp
+*~
+
 /frontend/ReadMeTmp.mht
 /backend.pid
 /upload
 /logs/*
-/data/*.json
+
+# data 目录里是各项目的术语、错词库、项目密钥的主密钥、组员提交的自定义术语：
+# 整个目录都不入库（不只是 .json，也包括另存的备份、表格），只放行模板
+/data/*
+!/data/projects.json.template
+
 /frontend/img/*
 # 网站图标随代码发布（其余 img 为各项目背景图，不入库）
 !/frontend/img/favicon-16.png
