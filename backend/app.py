@@ -22,6 +22,8 @@ import config
 from project_store import HIDDEN_PRIORITY, normalize_priority, set_project_hidden
 from thumbnails import ensure_thumbnail
 import dict_share
+import my_terms
+from werkzeug.exceptions import RequestEntityTooLarge
 
 app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
@@ -226,6 +228,8 @@ def project_list_payload():
                 'thumbnail': project_thumbnail(project),
                 # 本機翻譯工具讀取這個項目時要用的密鑰，只出現在需要密碼的管理接口裡
                 'toolKey': dict_share.project_key(DICT_SHARE_SECRET, project_id),
+                # 組員在本機工具裡登記、還留在這裡的自定義術語條數
+                'myTermCount': my_terms.count(DATA_FOLDER, project_id),
             }
             for project_id, project in projects.items()
         }
@@ -254,6 +258,41 @@ def shared_err_dict():
     return shared_dict_response(ERR_DICT_FULL)
 
 
+def load_term_dict(project_id, project):
+    """讀一個項目的統一術語表；還沒有文件時返回空表。讀不了或內容壞了會拋錯"""
+    term_dict_file = project.get('termDict', f'termDict_{project_id}.json')
+    try:
+        with open(os.path.join(DATA_FOLDER, term_dict_file), 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {'version': '', 'word': []}
+
+
+@app.route('/api/tool/project/<project_id>/<key>/myterms', methods=['POST'])
+def tool_submit_my_terms(project_id, key):
+    """
+    本機翻譯工具提交組員自己登記的術語（新增、改譯名、刪除）。
+    用和讀取術語一樣的「項目 + 密鑰」；只收集，不改統一術語表。
+    工具用 text/plain 送 JSON，這樣瀏覽器不必先發預檢請求。
+    """
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or PROJECTS.get(project_id) is None:
+        return shared_dict_response({'error': 'not found'}, 404)
+    # 讀進內存之前就限制大小（沒有 Content-Length 的分塊請求也擋得住）
+    request.max_content_length = my_terms.MAX_BODY_BYTES
+    try:
+        body_text = request.get_data(as_text=True)
+    except RequestEntityTooLarge:
+        return shared_dict_response({'error': 'too large'}, 413)
+    try:
+        ids = my_terms.submit(DATA_FOLDER, project_id, body_text)
+    except my_terms.Rejected as e:
+        return shared_dict_response({'error': str(e)}, e.status)
+    except (OSError, ValueError) as e:
+        app.logger.error(f"保存自定義術語失敗 {project_id}: {e}")
+        return shared_dict_response({'error': 'unavailable'}, 500)
+    return shared_dict_response({'ids': ids})
+
+
 @app.route('/api/tool/project/<project_id>/<key>', methods=['GET'])
 def tool_project(project_id, key):
     """本機翻譯工具讀取一個項目：標籤和術語。項目和密鑰寫在派發表格的 info 頁簽裡"""
@@ -261,14 +300,10 @@ def tool_project(project_id, key):
     # 項目不存在和密鑰不對返回同樣的結果，不讓人藉此試出有哪些項目
     if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or project is None:
         return shared_dict_response({'error': 'not found'}, 404)
-    term_dict_file = project.get('termDict', f'termDict_{project_id}.json')
     try:
-        with open(os.path.join(DATA_FOLDER, term_dict_file), 'r', encoding='utf-8') as f:
-            term_dict = json.load(f)
-    except FileNotFoundError:
-        term_dict = {'version': '', 'word': []}   # 這個項目還沒有術語詞典
+        term_dict = load_term_dict(project_id, project)
     except (OSError, json.JSONDecodeError) as e:
-        app.logger.error(f"讀取術語詞典失敗 {term_dict_file}: {e}")
+        app.logger.error(f"讀取術語詞典失敗 {project_id}: {e}")
         return shared_dict_response({'error': 'term dict unavailable'}, 500)
     tags = project.get('tags')
     return shared_dict_response({
@@ -281,8 +316,28 @@ def tool_project(project_id, key):
 
 @app.route('/api/projects', methods=['GET'])
 def get_projects():
-    """获取项目列表（管理页使用）"""
-    return jsonify(project_list_payload())
+    """
+    获取项目列表（管理页使用）。
+    帶 ?myterms=<項目ID> 時改為返回這個項目收到的自定義術語（加 &format=csv 是導出）。
+    和列表共用同一路径，理由同下面的 PATCH：只有這個精確路径受 nginx 的管理員密碼保護
+    """
+    project_id = request.args.get('myterms')
+    if project_id is None:
+        return jsonify(project_list_payload())
+    project = PROJECTS.get(project_id)
+    if project is None:
+        return jsonify({'error': '項目不存在'}), 404
+    try:
+        rows = my_terms.listing(DATA_FOLDER, project_id, load_term_dict(project_id, project))
+    except (my_terms.Rejected, OSError, ValueError) as e:
+        app.logger.error(f"讀取自定義術語失敗 {project_id}: {e}")
+        return jsonify({'error': '讀取失敗，請檢查伺服器日誌'}), 500
+    if request.args.get('format') == 'csv':
+        resp = app.response_class(my_terms.to_csv(rows), mimetype='text/csv; charset=utf-8')
+        resp.headers['Content-Disposition'] = f'attachment; filename="myterms_{project_id}.csv"'
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp
+    return jsonify({'project': project_id, 'name': project.get('name', project_id), 'items': rows})
 
 
 # 与 GET 共用同一路径：nginx 只对 /api/projects 精确路径要求管理员密码，
@@ -294,6 +349,8 @@ def update_project_hidden():
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return jsonify({'error': '請求格式錯誤'}), 400
+    if 'myterms' in body:
+        return delete_my_terms(body)
     project_id, hidden = body.get('id'), body.get('hidden')
     if not isinstance(project_id, str) or not isinstance(hidden, bool):
         return jsonify({'error': '請求參數錯誤'}), 400
@@ -309,6 +366,29 @@ def update_project_hidden():
 
     app.logger.info(f"project {project_id!r} hidden={hidden}")
     return jsonify(project_list_payload())
+
+
+def delete_my_terms(body):
+    """管理頁批量刪除自定義術語：{ myterms: 項目ID, delete: [uid, …] }；返回刪除後的列表"""
+    project_id, keys = body.get('myterms'), body.get('delete')
+    project = PROJECTS.get(project_id) if isinstance(project_id, str) else None
+    if project is None:
+        return jsonify({'error': '項目不存在'}), 404
+    if not isinstance(keys, list) or not keys or len(keys) > my_terms.MAX_ITEMS_PER_PROJECT:
+        return jsonify({'error': '請求參數錯誤'}), 400
+    try:
+        removed = my_terms.delete(DATA_FOLDER, project_id, keys)
+    except (my_terms.Rejected, OSError, ValueError) as e:
+        app.logger.error(f"刪除自定義術語失敗 {project_id}: {e}")
+        return jsonify({'error': '寫入失敗，請檢查伺服器日誌'}), 500
+    app.logger.info(f"myterms {project_id!r} removed={removed}")
+    # 刪除已經完成；接下來重新讀列表出錯的話，要如實說「已刪除、但列表沒讀到」，不能說成刪除失敗
+    try:
+        rows = my_terms.listing(DATA_FOLDER, project_id, load_term_dict(project_id, project))
+    except (my_terms.Rejected, OSError, ValueError) as e:
+        app.logger.error(f"刪除後讀取自定義術語失敗 {project_id}: {e}")
+        return jsonify({'error': f'已刪除 {removed} 條，但重新讀取列表失敗，請關閉後再打開'}), 500
+    return jsonify({'project': project_id, 'name': project.get('name', project_id), 'items': rows, 'removed': removed})
 
 
 @app.route('/api/project/<project_id>', methods=['GET'])

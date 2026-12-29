@@ -8,7 +8,7 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/transtool-py/img/favicon-16.png?v=20261212">
     <link rel="apple-touch-icon" sizes="180x180" href="/transtool-py/img/apple-touch-icon.png?v=20261212">
     <link rel="stylesheet" href="/transtool-py/css/style.css?v=20261111">
-    <link rel="stylesheet" href="/transtool-py/css/admin.css?v=20261221">
+    <link rel="stylesheet" href="/transtool-py/css/admin.css?v=20261229a">
 </head>
 <body>
     <!-- 置顶 banner -->
@@ -48,6 +48,38 @@
         </div>
     </div>
 
-    <script src="/transtool-py/js/projectlist.js?v=20261228d"></script>
+    <!-- 組員在本機翻譯工具裡登記的自定義術語：查看、批量刪除、導出 -->
+    <dialog id="myTermsDialog" class="mt-dialog">
+        <div class="mt-head">
+            <b class="mt-title"></b>
+            <button type="button" id="mtClose" class="mt-x" title="關閉">×</button>
+        </div>
+        <div class="mt-bar">
+            <select id="mtBy" aria-label="按登記者篩選"></select>
+            <select id="mtStatus" aria-label="按狀態篩選">
+                <option value="">全部狀態</option>
+                <option value="new">未收</option>
+                <option value="diff">譯名不同</option>
+                <option value="same">已在統一表</option>
+            </select>
+            <span class="mt-msg"></span>
+            <span class="mt-spacer"></span>
+            <button type="button" id="mtDelete" class="copy-link-btn" disabled>刪除所選</button>
+            <a id="mtExport" class="copy-link-btn" href="#" download>導出表格</a>
+        </div>
+        <div class="mt-body">
+            <table class="mt-table">
+                <thead><tr>
+                    <th><input type="checkbox" id="mtAll" title="全選目前顯示的"></th>
+                    <th>原文</th><th>譯名</th><th>登記者</th><th>登記時間（UTC）</th><th>狀態</th><th>出處</th>
+                </tr></thead>
+                <tbody></tbody>
+            </table>
+            <div class="mt-empty"></div>
+        </div>
+        <div class="mt-foot">這裡只是查看和清理，不會改動統一術語表。把詞收進本地的術語表並上傳後，狀態會變成「已在統一表」，組員電腦上的登記也會自動去掉。</div>
+    </dialog>
+    <script src="/transtool-py/js/projectlist.js?v=20261229a"></script>
+    <script src="/transtool-py/js/myterms.js?v=20261229a"></script>
 </body>
 </html>

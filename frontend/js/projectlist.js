@@ -254,6 +254,7 @@ function createProjectCard(projectId, project) {
                     <a href="${projectUrl}" class="project-link" target="_blank" onclick="event.stopPropagation()">打開項目</a>
                     <button type="button" class="copy-link-btn" data-url="${escapeHtml(projectUrl)}" onclick="copyProjectLink(event)">複製鏈接</button>
                     ${shareHtml}
+                    <button type="button" class="copy-link-btn" data-id="${escapeAttr(projectId)}" onclick="openMyTerms(event)">打開自定義術語${project.myTermCount ? `（${Number(project.myTermCount)}）` : ''}</button>
                 </div>
             </div>
         </div>
