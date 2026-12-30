@@ -51,8 +51,9 @@ def test_err_dict_needs_a_project_key(client):
         assert resp.status_code == 404
         assert '仿佛' not in resp.get_data(as_text=True)
     assert wrong.get_data() == unknown.get_data() == other.get_data()
-    # 隱藏的項目照樣能用自己的密鑰取
-    assert client.get(f"/api/tool/project/h/{key('h')}/errdict").status_code == 200
+    # 隱藏的項目對外當作不存在：密鑰是對的也取不到，返回的和上面幾種一字不差（以前能取，2026-12-30 起改）
+    gone = client.get(f"/api/tool/project/h/{key('h')}/errdict")
+    assert gone.status_code == 404 and gone.get_data() == wrong.get_data()
 
 
 def test_err_dict_is_cross_origin_and_keeps_order(client):
@@ -74,10 +75,12 @@ def test_project_needs_the_right_key(client):
     assert ok.get_json() == {'id': 'a', 'name': '甲', 'tags': ['x', 'y'], 'terms': {'version': 't1', 'word': WORDS}}
     # 用了項目自己指定的詞典文件
     assert client.get(f"/api/tool/project/b/{key('b')}").get_json()['terms']['version'] == 't2'
-    # 隱藏的項目有正確的密鑰也能讀；還沒有術語詞典時返回空的術語
+    # 還沒有術語詞典的項目返回空的術語（把甲的詞典文件拿掉來模擬）
+    os.remove(os.path.join(app_module.DATA_FOLDER, 'termDict_a.json'))
+    assert client.get(f"/api/tool/project/a/{key('a')}").get_json()['terms'] == {'version': '', 'word': []}
+    # 隱藏的項目對外就當作不存在：密鑰是對的也讀不到（以前能讀，2026-12-30 起改；各接口的完整檢查在 test_hidden_project_is_gone.py）
     hidden = client.get(f"/api/tool/project/h/{key('h')}")
-    assert hidden.status_code == 200
-    assert hidden.get_json() == {'id': 'h', 'name': '隱', 'tags': [], 'terms': {'version': '', 'word': []}}
+    assert hidden.status_code == 404 and hidden.get_json() == {'error': 'not found'}
 
 
 def test_wrong_key_and_unknown_project_look_the_same(client):

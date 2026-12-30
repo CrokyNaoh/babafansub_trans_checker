@@ -128,6 +128,18 @@ def get_visible_projects(projects):
     }
 
 
+def live_project(project_id):
+    """
+    對外可用的項目：存在、而且沒有被隱藏。被隱藏的項目對外就當作不存在——
+    本機翻譯工具的接口、檢查網站的接口都認不到它，返回的結果和「沒有這個項目」完全一樣。
+    只有需要管理員密碼的管理頁（/api/projects）還看得到它，才能取消隱藏
+    """
+    project = PROJECTS.get(project_id) if isinstance(project_id, str) else None
+    if project is None or normalize_priority(project) == HIDDEN_PRIORITY:
+        return None
+    return project
+
+
 def get_hidden_projects(projects):
     """被隱藏的專案，供管理頁「查看隱藏項」使用。"""
     return {
@@ -137,17 +149,19 @@ def get_hidden_projects(projects):
     }
 
 
-def load_project_dicts(project_id):
+def load_project_dicts(project_id, project=None):
     """
     加载项目词典
     
     Returns:
         (err_dict, term_dict) 元组
     """
-    if project_id not in PROJECTS:
-        raise ValueError(f"无效的项目ID: {project_id}")
-    
-    project = PROJECTS[project_id]
+    # 調用方已經用 live_project 取到項目時直接傳進來：不再讀一次全局的項目表。
+    # 否則「檢查通過」和「取用」之間項目正好被隱藏的話，這個請求還會把它的配置返回出去
+    if project is None:
+        if project_id not in PROJECTS:
+            raise ValueError(f"无效的项目ID: {project_id}")
+        project = PROJECTS[project_id]
     project_tags = project.get('tags', [])
     
     # 过滤错误词典
@@ -259,7 +273,7 @@ def shared_dict_response(payload, status=200):
 def tool_err_dict(project_id, key):
     """錯詞庫：供本機翻譯工具定期獲取。全組共用一份，但不對外公開，要帶一個項目和它的密鑰才給"""
     # 項目不存在和密鑰不對返回同樣的結果，不讓人藉此試出有哪些項目
-    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or PROJECTS.get(project_id) is None:
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or live_project(project_id) is None:
         return shared_dict_response({'error': 'not found'}, 404)
     return shared_dict_response(ERR_DICT_FULL)
 
@@ -267,7 +281,7 @@ def tool_err_dict(project_id, key):
 @app.route('/api/tool/project/<project_id>/<key>/release', methods=['GET'])
 def tool_release_info(project_id, key):
     """本機翻譯工具問：目前發佈的最新版本號、最低可用版本。只有管理頁上確認發佈過的才會出現在這裡"""
-    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or PROJECTS.get(project_id) is None:
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or live_project(project_id) is None:
         return shared_dict_response({'error': 'not found'}, 404)
     return shared_dict_response(tool_release.public_info(DATA_FOLDER))
 
@@ -275,7 +289,7 @@ def tool_release_info(project_id, key):
 @app.route('/api/tool/project/<project_id>/<key>/download', methods=['GET'])
 def tool_release_download(project_id, key):
     """下載已發佈的那一版工具（一個 HTML 文件）。和取詞庫一樣要項目和密鑰，組外的人拿不到"""
-    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or PROJECTS.get(project_id) is None:
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or live_project(project_id) is None:
         return shared_dict_response({'error': 'not found'}, 404)
     path = tool_release.published_path(DATA_FOLDER)
     if path is None:
@@ -310,7 +324,7 @@ def tool_submit_my_terms(project_id, key):
     用和讀取術語一樣的「項目 + 密鑰」；只收集，不改統一術語表。
     工具用 text/plain 送 JSON，這樣瀏覽器不必先發預檢請求。
     """
-    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or PROJECTS.get(project_id) is None:
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or live_project(project_id) is None:
         return shared_dict_response({'error': 'not found'}, 404)
     # 讀進內存之前就限制大小（沒有 Content-Length 的分塊請求也擋得住）
     request.max_content_length = my_terms.MAX_BODY_BYTES
@@ -331,8 +345,8 @@ def tool_submit_my_terms(project_id, key):
 @app.route('/api/tool/project/<project_id>/<key>', methods=['GET'])
 def tool_project(project_id, key):
     """本機翻譯工具讀取一個項目：標籤和術語。項目和密鑰寫在派發表格的 info 頁簽裡"""
-    project = PROJECTS.get(project_id)
-    # 項目不存在和密鑰不對返回同樣的結果，不讓人藉此試出有哪些項目
+    project = live_project(project_id)
+    # 項目不存在（或被隱藏）和密鑰不對返回同樣的結果，不讓人藉此試出有哪些項目
     if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or project is None:
         return shared_dict_response({'error': 'not found'}, 404)
     try:
@@ -454,15 +468,16 @@ def delete_my_terms(body):
 @app.route('/api/project/<project_id>', methods=['GET'])
 def get_project_info(project_id):
     """获取项目信息"""
-    if project_id not in PROJECTS:
+    project = live_project(project_id)
+    if project is None:
         return jsonify({'error': '無效的項目ID'}), 404
     
     try:
         # 加载项目词典（包含版本号）
-        err_dict, term_dict = load_project_dicts(project_id)
+        err_dict, term_dict = load_project_dicts(project_id, project)
         
         return jsonify({
-            'project': PROJECTS[project_id],
+            'project': project,
             'errDictVersion': err_dict.get('version', ''),
             'termDictVersion': term_dict.get('version', '')
         })
@@ -621,7 +636,7 @@ def check_excel():
         return jsonify({'error': '配置格式錯誤'}), 400
 
     project_id = check_config.get('project')
-    if not isinstance(project_id, str) or project_id not in PROJECTS:
+    if live_project(project_id) is None:
         return jsonify({'error': '無效的項目ID'}), 400
 
     col_error = validate_check_config(check_config)
