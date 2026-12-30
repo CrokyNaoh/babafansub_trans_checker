@@ -222,7 +222,7 @@
   /** 離開格子且內容有變：記一條修改記錄，並立刻寫進瀏覽器備份 */
   function onCommit(row, oldValue) {
     flush();
-    store.addHistory({ pid: row.pid, i: row.i, t: Date.now(), zh: oldValue }).catch((e) => console.error('歷史記錄寫入失敗', e));
+    store.addHistory({ pid: row.pid, i: row.i, t: Date.now(), zh: oldValue }).catch((e) => console.error('歷史紀錄寫入失敗', e));
   }
 
   /** 整份稿件重新存一次（加載參考譯文等大量變更後使用） */
@@ -700,41 +700,52 @@
    * 寫不進文件時改動留在瀏覽器裡，下次能寫時再併進去。
    * byUser：這次是使用者自己登記、修改、刪除（不是重新讀一遍、記提交狀態、和統一表核對這些工具自己做的事）
    */
+  const MINE_RETRY = 3;
   async function changeMineOf(proj, fn, byUser) {
     const key = mineKeyOf(proj);
     const run = async () => {
-      const cur = await readMine(proj);
-      const next = fn(cur.list);
-      let inFile = false;
-      // 文件讀不出來時：更新的版本寫的一律不碰；其餘的只在使用者自己改了清單時才重寫（先原樣另存一份）。
-      // 工具自己做的事不動它：網盤還沒同步完的文件過一會兒可能自己就好了，這時重寫會把好的那份蓋掉
-      const hold = cur.bad && (cur.bad.newer || !byUser);
-      if (hold && !cur.bad.empty) warnMine(cur.bad.newer ? 'newer' : 'bad', new Error('沒有重寫'));
-      if (cur.file && !hold) {
-        try {
-          if (cur.bad && !cur.bad.empty) {
-            const copy = await wd.saveCopy(cur.file.replace(/\.json$/, '') + BAD_COPY + '.json', new TextEncoder().encode(cur.bad.text));
-            toast('本地術語文件讀不出來，已另存為「' + copy + '」。', 'error');
-          }
-          const text = BC.myterms.toFile(next, proj.remote.project);
-          // 內容沒變不重寫；一條都沒有、文件也還不存在時不建空文件
-          if (!(text === cur.text || (!next.length && cur.text == null))) await wd.writeText(cur.file, text);
-          inFile = true;
-          mineWarned.clear();
-        } catch (e) { warnMine('write', e); }
+      for (let attempt = 0; ; attempt++) {
+        const cur = await readMine(proj);
+        const next = fn(cur.list);
+        let inFile = false, moved = false;
+        // 文件讀不出來時：更新的版本寫的一律不碰；其餘的只在使用者自己改了清單時才重寫（先原樣另存一份）。
+        // 工具自己做的事不動它：網盤還沒同步完的文件過一會兒可能自己就好了，這時重寫會把好的那份蓋掉
+        const hold = cur.bad && (cur.bad.newer || !byUser);
+        if (hold && !cur.bad.empty) warnMine(cur.bad.newer ? 'newer' : 'bad', new Error('沒有重寫'));
+        if (cur.file && !hold) {
+          try {
+            const text = BC.myterms.toFile(next, proj.remote.project);
+            // 內容沒變不重寫；一條都沒有、文件也還不存在時不建空文件
+            const write = !(text === cur.text || (!next.length && cur.text == null));
+            // 寫之前再讀一次：從讀到現在，文件被網盤換成了別的電腦的新版本，就照新的重新合併，不能拿舊的蓋掉它。
+            // 最多重來 MINE_RETRY 次；再讀和寫之間的那一瞬間瀏覽器沒有辦法守住
+            if (write && attempt < MINE_RETRY && (await wd.readText(cur.file)) !== cur.text) moved = true;
+            else {
+              if (cur.bad && !cur.bad.empty) {
+                const copy = await wd.saveCopy(cur.file.replace(/\.json$/, '') + BAD_COPY + '.json', new TextEncoder().encode(cur.bad.text));
+                toast('本地術語文件讀不出來，已另存為「' + copy + '」。', 'error');
+              }
+              if (write) await wd.writeText(cur.file, text);
+              inFile = true;
+              mineWarned.clear();
+            }
+          } catch (e) { warnMine('write', e); }
+        }
+        // 重來之前把這一輪讀到的記下：下一輪要是正好讀不到文件（網盤還在換），拿它墊底，這一輪讀到的別人的詞條才不會丟
+        if (moved) { mineKnown.set(key, cur.list); continue; }
+        if (inFile) {
+          if (cur.pend.length) await store.del('kv', key);
+          // 副本的內容已經在主文件裡了：刪掉，免得每次都重新合併一遍。刪不掉不要緊，下次再試
+          for (const name of cur.copies) { try { await wd.removeFile(name); } catch (e) { console.error('本地術語的副本沒能刪掉：' + name, e); } }
+        } else if (next !== cur.pend) await store.put('kv', next, key);   // 沒有改動、本來就只在瀏覽器裡的不用重存
+        mineKnown.set(key, next);
+        if (S.proj === proj) {
+          const was = mineSig(S.mine);
+          S.mine = next;
+          if (mineSig(next) !== was) refreshChecks();   // 別的標籤頁、別的電腦改過：原文裡的標示和右側面板要跟著變
+        }
+        return next;
       }
-      if (inFile) {
-        if (cur.pend.length) await store.del('kv', key);
-        // 副本的內容已經在主文件裡了：刪掉，免得每次都重新合併一遍。刪不掉不要緊，下次再試
-        for (const name of cur.copies) { try { await wd.removeFile(name); } catch (e) { console.error('本地術語的副本沒能刪掉：' + name, e); } }
-      } else if (next !== cur.pend) await store.put('kv', next, key);   // 沒有改動、本來就只在瀏覽器裡的不用重存
-      mineKnown.set(key, next);
-      if (S.proj === proj) {
-        const was = mineSig(S.mine);
-        S.mine = next;
-        if (mineSig(next) !== was) refreshChecks();   // 別的標籤頁、別的電腦改過：原文裡的標示和右側面板要跟著變
-      }
-      return next;
     };
     return navigator.locks ? navigator.locks.request('babacat-mine-' + key, run) : run();
   }
@@ -1187,7 +1198,7 @@
       S.tmStamp = (S.tmStamp || 0) + 1;   // 各行記著的相似句結果作廢，不然會把剛換掉的舊譯法填回去
       BC.grid.recheckAll();
       await saveNow();
-      for (const rec of olds) store.addHistory(rec).catch((e) => console.error('歷史記錄寫入失敗', e));
+      for (const rec of olds) store.addHistory(rec).catch((e) => console.error('歷史紀錄寫入失敗', e));
       applyFilter(); updateBar();
       return out;
     } finally { lockUi(false); }
@@ -1451,6 +1462,25 @@
     const w = await handle.createWritable();
     try { await w.write(bytes); await w.close(); } catch (e) { try { await w.abort(); } catch (_) { /* 已經關了 */ } throw e; }
   }
+  /**
+   * 更新紀錄：不打包在工具裡，打開「更新紀錄」頁簽時向雲後台取。返回 { latest, newer, items: [{ version, date, notes: [..] }] }，新的在上；
+   * latest 是已發佈的最新版本號，newer 表示它比現在用的新。
+   * 沒有開著帶項目和密鑰的稿件時取不了（返回 null）；連不上、後台不認時拋出錯誤
+   */
+  async function changelog() {
+    const url = releaseUrl('changelog');
+    if (!url) return null;
+    const got = JSON.parse(new TextDecoder('utf-8').decode(await fetchBytes(url, 8000)));
+    // 後台返回的內容不能輕信：只留認得的樣子，數量和長度都設上限
+    const rows = got && Array.isArray(got.items) ? got.items.slice(0, 300) : [];
+    const latest = got && typeof got.latest === 'string' && verNum(got.latest) ? got.latest : '';
+    const items = rows.filter((r) => r && typeof r === 'object' && typeof r.version === 'string' && verNum(r.version) && Array.isArray(r.notes))
+      .map((r) => ({ version: r.version, date: typeof r.date === 'string' ? r.date.slice(0, 10) : '', notes: r.notes.filter((n) => typeof n === 'string' && n.trim()).slice(0, 30).map((n) => n.slice(0, 300)) }))
+      .filter((r) => r.notes.length)
+      .sort((x, y) => (verLess(x.version, y.version) ? 1 : verLess(y.version, x.version) ? -1 : 0));   // 新的在上
+    return { latest, newer: !!latest && verLess(toolVersion(), latest), items };
+  }
+
   /** 取得發佈的那一版，並確認它能用：確實是這個工具、完整、就是提示的那一版、比現在的新 */
   async function fetchRelease(version) {
     const url = releaseUrl('download');
@@ -1503,7 +1533,7 @@
   async function downloadRelease(version) {
     if (updating) return;   // 下載要幾秒：連點只算一次
     updating = true;
-    const btns = [...document.querySelectorAll('#btn-release-get, #btn-forced-get')], texts = btns.map((x) => x.textContent);
+    const btns = [...document.querySelectorAll('#btn-release-get, #btn-forced-get, #btn-log-get')], texts = btns.map((x) => x.textContent);
     const busy = (on) => btns.forEach((x, k) => { if (x.isConnected) { x.disabled = on; x.textContent = on ? '下載中…' : texts[k]; } });
     try {
       if (!window.showOpenFilePicker) {
@@ -1962,7 +1992,7 @@
 
   BC.app = {
     S, boot, openProject, openFromFile, openFromHandle, moveIntoWorkDir, listDrafts, ensureWorkDir, afterWorkDir, changeWorkDir, paintWelcome, lockProject, saveNow, saveAllRows, saveProject, reloadTm, refreshChecks, applyFilter, updateBar,
-    updateNow, updateFromWorkbook, remote, jumpTo, STAGE_NAME, checkRelease, exportWeekly, contentHash, syncDisk, downloadRelease, checkUpdated,
+    updateNow, updateFromWorkbook, remote, jumpTo, STAGE_NAME, checkRelease, changelog, toolVersion, exportWeekly, contentHash, syncDisk, downloadRelease, checkUpdated,
     exportXlsx, exportTmx, accessDenied, DENIED, stageBadge, restoreSnapshot, snapshot, countInZh, replaceInZh, mineAdd, mineUpdate, mineRemove,
   };
   document.addEventListener('DOMContentLoaded', guard(boot));

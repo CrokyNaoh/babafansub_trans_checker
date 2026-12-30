@@ -376,7 +376,8 @@
     // 這一行被篩選隱藏時無法取得焦點；此時不能用 execCommand，否則文字會插進別的輸入框
     if (document.activeElement === ta) {
       ta.setSelectionRange(s, e);
-      try { document.execCommand('insertText', false, p.text); } catch (_) { /* 改用下面的方式 */ }
+      byProgram = true;   // 程序寫進去的（複製原文、插入術語、替換）不是打字：裡面的中文引號不換
+      try { document.execCommand('insertText', false, p.text); } catch (_) { /* 改用下面的方式 */ } finally { byProgram = false; }
     }
     if (ta.value !== expected) {
       ta.value = expected;
@@ -411,6 +412,11 @@
     });
   }
 
+  const CORNER = { '\u201c': '「', '\u201d': '」', '\u2018': '『', '\u2019': '』' };
+  const CURLY = /[\u201c\u201d\u2018\u2019]/;
+  const CURLY_ALL = /[\u201c\u201d\u2018\u2019]/g;
+  let byProgram = false;
+
   function onInput(row, ev) {
     hideTip();   // 文字一變，懸浮說明裡記的位置就過期了
     BC.pick.close();
@@ -430,6 +436,20 @@
         let swapped = false;
         try { swapped = document.execCommand('insertText', false, '\u3000'); } catch (_) { swapped = false; }
         if (swapped) return;   // 換的那一下自己會再觸發一次輸入事件，後面的處理在那一次裡做
+        ta.setSelectionRange(c, c);
+      }
+    }
+    // 打進來的中文引號（分前後的 “ ” ‘ ’）換成直角引號，時機和上面的空格一樣：打字的當下就換，Ctrl+Z 變回原來打的引號。
+    // 引號多半經輸入法進來，所以選定的那一刻（compositionend 補的這一次）也算；粘貼的不換，英文半角引號不換
+    if (ev && !byProgram && !ev.isComposing && (ev.inputType === 'insertText' || ev.inputType === 'insertCompositionText') && typeof ev.data === 'string' && CURLY.test(ev.data)) {
+      const c = ta.selectionStart;
+      const n = ev.data.length;
+      // 焦點還在這一格才換：execCommand 是對著有焦點的輸入框做的
+      if (document.activeElement === ta && ta.selectionEnd === c && c >= n && ta.value.slice(c - n, c) === ev.data) {
+        ta.setSelectionRange(c - n, c);
+        let swapped = false;
+        try { swapped = document.execCommand('insertText', false, ev.data.replace(CURLY_ALL, (ch) => CORNER[ch])); } catch (_) { swapped = false; }
+        if (swapped) return;   // 同上：換的那一下會再觸發一次輸入事件
         ta.setSelectionRange(c, c);
       }
     }

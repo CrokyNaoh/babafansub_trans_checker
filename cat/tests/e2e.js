@@ -1388,9 +1388,25 @@ const log = (...a) => console.log('·', ...a);
     await S(() => BC.app.updateNow());
     assert.deepEqual([await S((n) => BC.workdir.readText(n), TF), await aliveHas('衝突副本裡的'), await aliveHas('這個標籤頁')], ['', true, true], '空殼文件被重寫了，或者清單縮水了');
     await S(([n, t]) => BC.workdir.writeText(n, t), [TF, before]);
+    // 讀完到寫回之間，文件被網盤換成了別的電腦的新版本：要照新的重新合併再寫，不能拿舊的蓋掉對方的改動
+    await settle();
+    await S(async (n) => {
+      const W = BC.workdir, M = BC.myterms, real = W.readText;
+      let hit = false;
+      W.readText = async (name) => {
+        const t = await real(name);
+        if (name === n && !hit) { hit = true; await W.writeText(n, M.toFile(M.fromFile(t).concat([{ id: 'race1', ja: '夾在中間', zh: '別的電腦', by: '', t: Date.now(), row: 0, src: '', sent: true, everSent: true }]), 'demo')); }
+        return t;
+      };
+      try { await BC.app.mineAdd('讀寫之間', '這台電腦', null); } finally { W.readText = real; }
+    }, TF);
+    await settle();
+    assert.deepEqual([await aliveHas('夾在中間'), await aliveHas('讀寫之間'), (await fileTerms()).filter((t) => !t.del && (t.ja === '夾在中間' || t.ja === '讀寫之間')).length], [true, true, 2], '讀寫之間文件被換掉，對方的改動被蓋掉了');
     // 文件同步到一半（內容壞的），手上又有還沒提交的條目：更新詞庫時會去記提交狀態，這不是使用者的改動，不能因此重寫文件
     served.down = true;
     await S(() => BC.app.mineAdd('還沒提交的', '離線登記', null));
+    // 登記之後工具會馬上在後台試著提交，並先把「送過」記進文件；等這一筆寫完再去換文件，不然換進去的壞文件會被這筆在途的寫入蓋掉（讀和寫之間文件被換是已知的缺口，不是這裡要驗的）
+    await page.waitForFunction(() => BC.app.S.mine.some((t) => t.ja === '還沒提交的' && t.everSent), null, { timeout: 10000 });
     await S((n) => BC.workdir.writeText(n, '{"items": [半截'), TF);
     served.down = false;
     await S(() => BC.app.updateNow());
@@ -1454,6 +1470,48 @@ const log = (...a) => console.log('·', ...a);
     assert.equal(await S((i) => BC.app.S.rows[i].zh, gs), '甲\u3000', '兩個半角空格要換成一個全角空格');
     await page.keyboard.type('乙 丙');
     assert.equal(await S((i) => BC.app.S.rows[i].zh, gs), '甲\u3000乙 丙');
+    // 打進來的中文引號換成直角引號（直接打的、經輸入法選定的都算），Ctrl+Z 變回原來的引號；英文引號和粘貼的不換
+    {
+      const zhOf = () => S((i) => BC.app.S.rows[i].zh, gs);
+      const base = '甲\u3000乙 丙';
+      await page.keyboard.insertText('\u201c');
+      assert.equal(await zhOf(), base + '「', '前雙引號要換成「');
+      await page.keyboard.press('Control+z');
+      assert.equal(await zhOf(), base + '\u201c', '撤銷一次變回原來打的引號');
+      await page.keyboard.press('Control+z');
+      assert.equal(await zhOf(), base);
+      await page.keyboard.insertText('\u201c');
+      await page.keyboard.type('丁');
+      await page.keyboard.insertText('\u201d');
+      await page.keyboard.insertText('\u2018');
+      await page.keyboard.insertText('\u2019');
+      assert.equal(await zhOf(), base + '「丁」『』');
+      await page.keyboard.type('"\'');
+      assert.equal(await zhOf(), base + '「丁」『』"\'', '英文引號不換');
+      // 經輸入法：組字中不動，選定的那一刻換；一次送進來的字裡夾著引號也換
+      const ime2 = await page.context().newCDPSession(page);
+      await ime2.send('Input.imeSetComposition', { text: '\u201c', selectionStart: 1, selectionEnd: 1 });
+      assert.equal(await zhOf(), base + '「丁」『』"\'', '組字中不動');
+      assert.ok((await S((i) => BC.app.S.rows[i].ta.value, gs)).endsWith('\u201c'), '組字中格子裡還是原來的引號');
+      await ime2.send('Input.insertText', { text: '你\u201c好\u201d' });
+      await page.waitForFunction((i) => BC.app.S.rows[i].zh.endsWith('你「好」'), gs);
+      assert.equal(await zhOf(), base + '「丁」『』"\'你「好」');
+      await ime2.detach();
+      // 光標在中間時只換剛打的那個，前後已有的內容不動
+      await S((i) => BC.grid.setZh(BC.app.S.rows[i], '\u201c舊的\u201d'), gs);
+      await S((i) => { const ta = BC.app.S.rows[i].ta; ta.focus(); ta.setSelectionRange(2, 2); }, gs);
+      await page.keyboard.insertText('\u2018');
+      assert.equal(await zhOf(), '\u201c舊『的\u201d', '已有的中文引號不動');
+      // 粘貼的不換
+      await S(() => { const t = document.createElement('textarea'); t.id = 'clip-src'; t.value = '\u201c貼\u201d'; document.body.appendChild(t); t.focus(); t.select(); });
+      await page.keyboard.press('Control+c');
+      await S((i) => { document.getElementById('clip-src').remove(); const ta = BC.app.S.rows[i].ta; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, gs);
+      await page.keyboard.press('Control+v');
+      assert.equal(await zhOf(), '\u201c舊『的\u201d\u201c貼\u201d', '粘貼進來的引號不換');
+      await S(([i, text]) => BC.grid.setZh(BC.app.S.rows[i], text), [gs, base]);
+      await S((i) => BC.grid.focusRow(BC.app.S.rows[i], true), gs);
+      await page.keyboard.press('Control+End');
+    }
     // 「顯示原文」開關：關掉後空格子不再顯示灰色原文，再開又顯示；譯文和已有內容不受影響
     const before2 = await snap();
     const ghostRow = rowLoc(7).locator('.c-zh');
@@ -2536,6 +2594,50 @@ const log = (...a) => console.log('·', ...a);
     const publish = (obj) => { served[REL] = Buffer.from(JSON.stringify(obj)); };
     const check = () => page.evaluate(() => BC.app.checkRelease());
     assert.ok(await page.evaluate(() => !!BC.app.remote()), '要有一份帶項目和密鑰的稿件開著');
+    // 使用說明窗口的兩個頁簽；更新紀錄不在工具文件裡，點到頁簽時才向雲後台取
+    {
+      const LOG = '/tool/project/demo/k123/changelog';
+      let asked = 0;
+      const count = (req) => { if (req.url().includes('/changelog')) asked++; };
+      page.on('request', count);
+      served[LOG] = Buffer.from(JSON.stringify({ latest: next, items: [{ version: '0.5', notes: ['很舊的'] }, { version: next, date: '2027-01-02', notes: ['下一版的說明'] }, { version: ver, date: '2026-12-30', notes: ['這一版的第一條', '這一版的第二條', 5], extra: 1 }, { version: 'x', notes: ['不認的'] }, { version: '0.9', notes: [] }] }));
+      // 倉庫裡真正的更新紀錄不能打包進工具文件
+      for (const it of JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'changelog.json'), 'utf8')).items) for (const n of it.notes) assert.ok(!fs.readFileSync(distFile, 'utf8').replace(/<meta name="babacat-notes"[^>]*>/, '').includes(n), '更新紀錄被打包進工具了：' + n);   // 頂欄提示用的那一句短說明本來就在工具裡，不算
+      await page.click('#btn-help');
+      assert.deepEqual([await page.isVisible('#help-guide'), await page.isVisible('#help-log'), asked], [true, false, 0], '默認是使用說明，這時還不去取更新紀錄');
+      await page.click('#tab-help-log');
+      await page.waitForFunction(() => /這一版的第二條/.test(document.querySelector('#help-log').textContent));
+      const text = await page.textContent('#help-log');
+      assert.ok(text.includes(next + '（2027-01-02）') && text.includes(ver + '（2026-12-30）當前版本') && text.includes('下一版的說明') && !text.includes('不認的') && !text.includes('0.9'), text);
+      assert.equal(await page.isVisible('#help-guide'), false);
+      await page.screenshot({ path: path.join(outDir, 'help_log.png') });
+      // 新的在上；最新那一版上有「立即更新」，當前版本上沒有
+      assert.deepEqual(await page.$$eval('#help-log .log-ver h4', (els) => els.map((e) => [e.firstChild.textContent.split('（')[0], !!e.querySelector('#btn-log-get'), !!e.querySelector('.log-cur')])), [[next, true, false], [ver, false, true], ['0.5', false, false]]);
+      await page.click('#tab-help-guide'); await page.click('#tab-help-log');
+      assert.deepEqual([await page.isVisible('#help-log'), asked], [true, 1], '來回切頁簽只取一次');
+      await page.keyboard.press('Escape');
+      // 取不到：一句話，不報錯；再點一次會重新取
+      served.down = true;
+      await page.click('#btn-help'); await page.click('#tab-help-log');
+      await page.waitForFunction(() => /暫時取不到更新紀錄/.test(document.querySelector('#help-log').textContent));
+      served.down = false;
+      await page.click('#tab-help-guide'); await page.click('#tab-help-log');
+      await page.waitForFunction(() => /這一版的第一條/.test(document.querySelector('#help-log').textContent));
+      await page.keyboard.press('Escape');
+      // 已經是最新：沒有「立即更新」；更新紀錄裡還沒寫到最新版時，補一條只有版本號的並給按鈕
+      served[LOG] = Buffer.from(JSON.stringify({ latest: ver, items: [{ version: ver, notes: ['這一版的第一條'] }] }));
+      await page.click('#btn-help'); await page.click('#tab-help-log');
+      await page.waitForFunction(() => /這一版的第一條/.test(document.querySelector('#help-log').textContent));
+      assert.equal(await page.$$eval('#btn-log-get', (e) => e.length), 0);
+      await page.keyboard.press('Escape');
+      served[LOG] = Buffer.from(JSON.stringify({ latest: next, items: [{ version: ver, notes: ['這一版的第一條'] }] }));
+      await page.click('#btn-help'); await page.click('#tab-help-log');
+      await page.waitForFunction(() => /這一版的第一條/.test(document.querySelector('#help-log').textContent));
+      assert.deepEqual(await page.$$eval('#help-log .log-ver h4', (els) => els.map((e) => [e.firstChild.textContent, !!e.querySelector('#btn-log-get')])), [[next, true], [ver, false]]);
+      await page.keyboard.press('Escape');
+      delete served[LOG];
+      page.off('request', count);
+    }
     // 後台還沒發佈過、發佈的就是自己這一版、後台連不上：都不提示
     for (const rel of [{ latest: '', date: '', notes: '', min: '' }, { latest: ver, date: '2026-12-30', notes: '', min: '' }, { latest: ver, date: '', notes: '', min: ver }]) {
       publish(rel); await check();

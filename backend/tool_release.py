@@ -5,6 +5,7 @@
 - 管理頁（需要密碼）上看得到待發佈和已發佈的版本號；點「發佈」才把待發佈的那一份變成已發佈的。
 - 組員的工具帶「項目 + 項目密鑰」來問最新版本號、下載已發佈的那一份；沒發佈之前它們什麼都看不到。
 - 另有一個「最低可用版本」，平時是空的：填了之後，比它舊的工具會要求使用者必須更新。
+- 更新紀錄（每個版本改了什麼）放在 data/tool_release/changelog.json，工具打開「更新紀錄」時來取；只給已發佈的版本及更早的。
 
 版本號不另外登記：直接從 HTML 開頭的 <meta name="babacat-version" content="1.0|2026-12-30"> 讀，
 所以傳上來的是哪一版、發佈出去的是哪一版，都以文件本身為準，不會和登記的數字對不上。
@@ -22,12 +23,18 @@ FOLDER = 'tool_release'
 PENDING = 'pending.html'
 PUBLISHED = 'published.html'
 STATE = 'state.json'
+CHANGELOG = 'changelog.json'
+CHANGELOG_BYTES = 200 * 1024   # 更新紀錄：每版幾句話，遠到不了這個大小
+CHANGELOG_VERSIONS = 300
+CHANGELOG_LINES = 30
+CHANGELOG_LINE_CHARS = 300
 MAX_BYTES = 5 * 1024 * 1024   # 工具目前約 300KB；超過這個大小的肯定不是它
 HEAD_BYTES = 8192             # 版本號寫在文件開頭，只讀這麼多來找
 
 # 只認半角數字（Python 的 \d 也認全形數字，工具那邊的 JS 不認：填了全形的會「設了卻不生效」）
 _VERSION_RE = re.compile(r'^[0-9]{1,4}\.[0-9]{1,4}$')
 _META_VERSION = re.compile(r'<meta name="babacat-version" content="([0-9]{1,4}\.[0-9]{1,4})\|([0-9]{4}-[0-9]{2}-[0-9]{2})">')
+_DATE_RE = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
 _META_NOTES = re.compile(r'<meta name="babacat-notes" content="([^"<>]{0,1200})">')
 _lock = threading.Lock()
 
@@ -120,6 +127,54 @@ def public_info(data_folder):
     if minimum and version_key(minimum) > version_key(published['version']):
         minimum = ''
     return {'latest': published['version'], 'date': published['date'], 'notes': published['notes'], 'min': minimum}
+
+
+def _changelog_entry(raw):
+    """一個版本的更新紀錄；格式不對返回 None"""
+    if not isinstance(raw, dict) or version_key(raw.get('version')) is None:
+        return None
+    date, notes = raw.get('date', ''), raw.get('notes')
+    if not isinstance(date, str) or (date and not _DATE_RE.fullmatch(date)):
+        return None
+    if not isinstance(notes, list) or not notes or len(notes) > CHANGELOG_LINES:
+        return None
+    if not all(isinstance(line, str) and line.strip() and len(line) <= CHANGELOG_LINE_CHARS for line in notes):
+        return None
+    try:
+        ''.join(notes).encode('utf-8')   # 帶半個代理字符的文字發不出去，整個接口會出錯：這一條不要
+    except UnicodeEncodeError:
+        return None
+    return {'version': raw['version'], 'date': date, 'notes': [line.strip() for line in notes]}
+
+
+def public_changelog(data_folder):
+    """
+    組員的工具看的更新紀錄：data/tool_release/changelog.json（部署時和工具一起傳上來，不入庫的運行數據）。
+    只給「不比已發佈的版本新」的那些：還沒發佈的版本寫了什麼，組員看不到。新的在前。
+    文件沒有、讀不懂、太大時返回空的；其中格式不對的條目跳過。latest 是已發佈的版本號（工具據此決定要不要給「更新」按鈕）
+    """
+    published = _describe(os.path.join(_dir(data_folder), PUBLISHED))
+    if not published:
+        return {'latest': '', 'items': []}
+    empty = {'latest': published['version'], 'items': []}
+    path = os.path.join(_dir(data_folder), CHANGELOG)
+    try:
+        if os.path.getsize(path) > CHANGELOG_BYTES:
+            return empty
+        with open(path, 'r', encoding='utf-8') as f:
+            raw = json.load(f)
+    except (OSError, ValueError, RecursionError):   # 讀不了、不是 JSON、不是 UTF-8、嵌套深得離譜
+        return empty
+    rows = raw.get('items') if isinstance(raw, dict) else None
+    if not isinstance(rows, list):
+        return empty
+    limit = version_key(published['version'])
+    items = {}
+    for row in rows[:CHANGELOG_VERSIONS]:
+        entry = _changelog_entry(row)
+        if entry and version_key(entry['version']) <= limit:
+            items.setdefault(version_key(entry['version']), entry)   # 同一個版本寫了兩次的（1.2 和 1.02 也算同一個），只要前面那個
+    return {'latest': published['version'], 'items': [items[k] for k in sorted(items, reverse=True)]}
 
 
 def published_path(data_folder):

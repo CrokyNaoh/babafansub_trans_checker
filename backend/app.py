@@ -286,6 +286,14 @@ def tool_release_info(project_id, key):
     return shared_dict_response(tool_release.public_info(DATA_FOLDER))
 
 
+@app.route('/api/tool/project/<project_id>/<key>/changelog', methods=['GET'])
+def tool_release_changelog(project_id, key):
+    """本機翻譯工具的更新紀錄（每個版本改了什麼）：不打包在工具裡，打開「更新紀錄」時來取。只給已發佈的版本及更早的"""
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or live_project(project_id) is None:
+        return shared_dict_response({'error': 'not found'}, 404)
+    return shared_dict_response(tool_release.public_changelog(DATA_FOLDER))
+
+
 @app.route('/api/tool/project/<project_id>/<key>/download', methods=['GET'])
 def tool_release_download(project_id, key):
     """下載已發佈的那一版工具（一個 HTML 文件）。和取詞庫一樣要項目和密鑰，組外的人拿不到"""

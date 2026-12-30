@@ -170,3 +170,71 @@ def test_republish_same_version_with_new_content(client, tmp_path):
     assert client.get(base() + '/download').data == tool_html('1.0', notes='改過內容')
     after = client.get('/api/projects').get_json()['toolRelease']
     assert after['pending']['sha'] == after['published']['sha']
+
+
+def put_changelog(tmp_path, content):
+    folder = tmp_path / tool_release.FOLDER
+    folder.mkdir(exist_ok=True)
+    (folder / tool_release.CHANGELOG).write_text(content if isinstance(content, str) else json.dumps(content, ensure_ascii=False), encoding='utf-8')
+
+
+def test_changelog_only_shows_published_versions(client, tmp_path):
+    log = {'items': [
+        {'version': '1.3', 'date': '2026-12-31', 'notes': ['還沒發佈的']},
+        {'version': '1.1', 'date': '2026-12-29', 'notes': ['  一一  ', '一二']},
+        {'version': '1.2', 'date': '2026-12-30', 'notes': ['二一']},
+        {'version': '1.2', 'date': '2026-12-30', 'notes': ['重複寫的不要']},
+        {'version': '1.10', 'notes': ['比 1.2 新']},
+    ]}
+    put_changelog(tmp_path, log)
+    # 還沒發佈過：什麼都不給
+    assert client.get(base() + '/changelog').get_json() == {'latest': '', 'items': []}
+    put_pending(tmp_path, tool_html('1.2'))
+    assert client.get(base() + '/changelog').get_json() == {'latest': '', 'items': []}
+    assert patch(client, toolRelease='publish', version='1.2').status_code == 200
+    got = client.get(base() + '/changelog')
+    assert got.headers['Access-Control-Allow-Origin'] == '*'
+    assert got.get_json() == {'latest': '1.2', 'items': [
+        {'version': '1.2', 'date': '2026-12-30', 'notes': ['二一']},
+        {'version': '1.1', 'date': '2026-12-29', 'notes': ['一一', '一二']},
+    ]}
+    # 密鑰不對、項目不存在：和別的接口一樣不給
+    assert client.get('/api/tool/project/a/' + 'f' * 64 + '/changelog').status_code == 404
+    assert client.get('/api/tool/project/nope/' + dict_share.project_key(SECRET, 'nope') + '/changelog').status_code == 404
+
+
+@pytest.mark.parametrize('content', [
+    '', '{半截', '[]', '{"items": "x"}', '{"items": [1, null, {"version": "1.2"}]}',
+    json.dumps({'items': [{'version': '1.2', 'date': '昨天', 'notes': ['x']}]}),
+    json.dumps({'items': [{'version': '１.２', 'notes': ['x']}]}),
+    json.dumps({'items': [{'version': '1.2', 'notes': []}]}),
+    json.dumps({'items': [{'version': '1.2', 'notes': ['x' * 301]}]}),
+    json.dumps({'items': [{'version': '1.2', 'notes': ['x', 5]}]}),
+    json.dumps({'items': [{'version': 1.2, 'notes': ['x']}]}),
+    '[' * 100000,
+    '{"items": [{"version": "1.2", "notes": ["\\ud800"]}]}',
+    json.dumps({'items': [{'version': '1.2', 'notes': ['好的'], 'pad': 'x' * (200 * 1024)}]}),
+])
+def test_changelog_bad_file_gives_nothing(client, tmp_path, content):
+    put_pending(tmp_path, tool_html('1.2'))
+    assert patch(client, toolRelease='publish', version='1.2').status_code == 200
+    put_changelog(tmp_path, content)
+    got = client.get(base() + '/changelog')
+    assert got.status_code == 200 and got.get_json() == {'latest': '1.2', 'items': []}
+
+
+def test_changelog_missing_file(client, tmp_path):
+    put_pending(tmp_path, tool_html('1.2'))
+    assert patch(client, toolRelease='publish', version='1.2').status_code == 200
+    assert client.get(base() + '/changelog').get_json() == {'latest': '1.2', 'items': []}
+
+
+def test_changelog_skips_bad_entries_and_non_utf8(client, tmp_path):
+    put_pending(tmp_path, tool_html('1.2'))
+    assert patch(client, toolRelease='publish', version='1.2').status_code == 200
+    put_changelog(tmp_path, {'items': [{'version': '1.2', 'notes': ['好的']}, {'version': '1.02', 'notes': ['同一個版本']}, {'version': '1.1', 'notes': [5]}, 'x', {'version': '1.0', 'notes': ['也好']}]})
+    assert client.get(base() + '/changelog').get_json() == {'latest': '1.2', 'items': [
+        {'version': '1.2', 'date': '', 'notes': ['好的']}, {'version': '1.0', 'date': '', 'notes': ['也好']}]}
+    (tmp_path / tool_release.FOLDER / tool_release.CHANGELOG).write_bytes(b'{"items": "\xff\xfe"}')
+    got = client.get(base() + '/changelog')
+    assert got.status_code == 200 and got.get_json() == {'latest': '1.2', 'items': []}

@@ -201,9 +201,9 @@
         if (j === '') continue;
         // 別的顏色的行一律不收：不存、也不拿來當相似句的參考。每個人只看得到自己負責的行
         if (chosen !== ALL && at(r, ci) !== chosen) continue;
-        // 標籤列是【話者】、已經填好譯名的行：校對、回看、統一也先鎖上（初翻時它本來就因為有內容而鎖著）；
+        // 標籤列是【話者】、已經填好譯名的行：每個階段都先鎖上（初翻時它本來也因為有內容而鎖著，所以不用分階段）；
         // 校對和回看按「看過」算進度，這種行直接算看過，不用光標一行行走過去
-        const speaker = stage !== 'first' && z !== '' && BC.dicts.isSpeakerTag(at(r, cols.tag));
+        const speaker = z !== '' && BC.dicts.isSpeakerTag(at(r, cols.tag));
         list.push({
           pid: id, i: list.length, r: r.r, ja: j, zh: z, zh0: z, v1: at(r, cols.first), v2: at(r, cols.proof), v3: at(r, cols.review), note: at(r, cols.note), note0: at(r, cols.note),
           // 初翻階段：導入前就有內容的格子鎖定。只在這裡判定這一次，之後跟著稿件保存，不會重新判定
@@ -577,9 +577,10 @@
       ['Ctrl+S', '立即保存'],
       ['Ctrl+Z', '撤銷剛才在這一格裡的修改（離開過就用「歷史版本」）'],
       ['連打兩個半角空格', '自動換成一個全角空格'],
+      ['打中文引號 “ ” ‘ ’', '自動換成 「 」 『 』（英文引號、粘貼進來的不換）'],
       ['Ctrl+Enter', '在灰色原文的格子裡：直接採用原文，並到下一行（加 Shift 是到上一行）。其他格子裡只是到下一行'],
     ];
-    dialog('使用說明', h('div', { class: 'help' },
+    const guide = h('div', { class: 'help', id: 'help-guide' },
       h('h4', null, '三步'),
       h('ul', null,
         li('導入：點左上角的稿件名（或首頁）導入負責人派發的 Excel，選自己負責的顏色和現在的階段。'),
@@ -615,7 +616,37 @@
       h('h4', null, '數據存在哪裡'),
       h('ul', null, li('第一次使用時選一個存檔文件夾，之後每份稿件都自動存在那裡：進度文件（…_譯文.csv）、導入時的表格的副本（…_原表.xlsx）和本地術語（本地術語_….json）。請不要改名或刪除。'), li('進度每 5 分鐘自動存一次，也可以隨時按 Ctrl+S（要把這個文件拷走之前，先按一次）；界面上方會顯示存到哪個文件、什麼時候存的，還有沒有修改沒存進去。'), li('進度文件可以用 Excel 打開來看，但不要在 Excel 裡保存：Excel 會把一些內容改壞（例如「-」「=」開頭的句子）。翻譯時也不要同時用 Excel 開著它，否則工具寫不進去。'), li('兩次存文件之間的修改先記在這台電腦裡的備份，萬一瀏覽器意外關閉，下次打開會補進文件；另外工具開著時每 30 分鐘留一份可以退回的較早版本。'), li('重開瀏覽器後，可能要點一下「繼續使用存檔文件夾」或「允許」。'), li('換電腦時把整個存檔文件夾拷過去，在新電腦上選它就能接著翻；清除瀏覽器數據後也是重新選一次這個文件夾。歷史版本和較早的版本只存在原來那台電腦的瀏覽器裡，不會跟著走。'),
         li('導入時選錯了顏色或階段：先打開別的稿件（或導入正確的），把選錯那份的兩個文件移出存檔文件夾，再在「我的稿件」下面把它刪除。'), li('導入時的表格不會被修改；點「導出」會生成一份新的 Excel。'), li('大面積改錯了：點左上角的稿件名，點「退回較早的版本」。'))
-    ), []);
+    );
+    // 兩個頁簽：使用說明、更新紀錄。更新紀錄不打包在工具裡，點到這個頁簽時才向雲後台取，這個窗口開著期間只取一次
+    const log = h('div', { class: 'help', id: 'help-log', hidden: '' });
+    let asked = false;
+    const say = (text) => log.replaceChildren(h('p', null, text));
+    const loadLog = async () => {
+      if (asked) return;
+      asked = true;
+      say('正在取更新紀錄…');
+      let got;
+      try { got = await BC.app.changelog(); }
+      catch (e) { console.warn('沒能取到更新紀錄', (e && e.raw) || e); asked = false; say(e && e.denied ? '項目非法，請聯絡負責人。' : '暫時取不到更新紀錄，請稍後再試。'); return; }
+      if (got === null) { asked = false; say('打開帶項目和密鑰的稿件之後才能看更新紀錄。'); return; }
+      const cur = BC.app.toolVersion();
+      // 已發佈的最新版比現在用的新：在它那一條上給「立即更新」。更新紀錄裡還沒寫到它時，補一條只有版本號的
+      const items = got.newer && !got.items.some((it) => it.version === got.latest) ? [{ version: got.latest, date: '', notes: [] }].concat(got.items) : got.items;
+      if (!items.length) { say('還沒有更新紀錄。'); return; }
+      log.replaceChildren(...items.map((it) => h('div', { class: 'log-ver' },
+        h('h4', null, it.version + (it.date ? '（' + it.date + '）' : ''),
+          it.version === cur ? h('span', { class: 'log-cur' }, '當前版本') : null,
+          got.newer && it.version === got.latest ? h('button', { type: 'button', class: 'primary', id: 'btn-log-get', onclick: BC.ui.guard(() => BC.app.downloadRelease(got.latest)) }, '立即更新') : null),
+        it.notes.length ? h('ul', null, it.notes.map((n) => li(n))) : null)));
+    };
+    const tabs = [['使用說明', guide, 'tab-help-guide'], ['更新紀錄', log, 'tab-help-log']].map(([text, pane, id]) => ({ pane, btn: h('button', { type: 'button', id }, text) }));
+    const show = (tab) => {
+      for (const t of tabs) { t.pane.hidden = t !== tab; t.btn.classList.toggle('on', t === tab); }
+      if (tab.pane === log) loadLog();
+    };
+    for (const t of tabs) t.btn.onclick = () => show(t);
+    show(tabs[0]);
+    dialog('使用說明', h('div', null, h('div', { class: 'help-tabs' }, tabs.map((t) => t.btn)), guide, log), []);
   }
 
   BC.dialogs = { importWizard, projects, dicts, tm, reference, addTerm, myTerms, exportMenu, help, syncGuide };

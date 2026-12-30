@@ -447,6 +447,13 @@ dialog.dlg.busy { width: auto; }
 .list .item > div { flex: 1; min-width: 0; }
 .help ul, .help ol { margin: 0 0 10px; padding-left: 20px; }
 .help p { margin: 0 0 10px; }
+.help-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.help-tabs button, .help-tabs button:hover { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 2px 2px 7px; margin-bottom: -1px; font-size: 15px; opacity: .65; }
+.help-tabs button:hover { opacity: 1; }
+.help-tabs button.on { border-bottom-color: var(--accent); color: var(--accent); font-weight: 700; opacity: 1; }
+.log-ver h4 { display: flex; align-items: center; gap: 8px; }
+.log-cur { font-size: 12px; font-weight: 400; letter-spacing: 0; padding: 0 8px; line-height: 1.7; border-radius: 999px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent); }
+.log-ver h4 button.primary { font-size: 12.5px; padding: 1px 10px; letter-spacing: 0; }
 .help ol li, #sync-guide ul li { margin-bottom: 3px; }
 #sync-guide { max-width: 620px; }
 
