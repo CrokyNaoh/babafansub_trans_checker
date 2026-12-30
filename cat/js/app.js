@@ -1225,7 +1225,7 @@
       paintRelease(rel);
     } finally { releaseBusy = false; }
   }
-  /** 從雲後台下載發佈的那一版，存成一個新文件（瀏覽器的下載文件夾）。要帶項目和密鑰，組外的人拿不到 */
+  /** 從雲後台下載發佈的那一版，交給瀏覽器存成一個新文件。要帶項目和密鑰，組外的人拿不到 */
   async function downloadRelease(version) {
     const url = releaseUrl('download');
     if (!url) throw new Error('這份稿件沒有項目和密鑰，無法下載');
@@ -1235,7 +1235,7 @@
     // 取回來的要確實是這個工具：服務器出錯時可能回一個別的頁面，不能把它存成工具讓人去打開
     if (!/<meta name="babacat-version" content="\d{1,4}\.\d{1,4}\|/.test(new TextDecoder('utf-8').decode(bytes.slice(0, 8192)))) throw new Error('下載到的不是工具文件，沒有保存。請稍後再試，或向負責人索取新版文件。');
     download(bytes, '霸霸組譯稿台' + (version ? '_' + version : '') + '.html', 'text/html');
-    toast('新版已下載到瀏覽器的下載文件夾。請關掉這個頁面，改用新下載的文件；存檔文件夾不變，進度會接著用。');
+    toast('新版已交給瀏覽器保存（下載文件夾，或你在保存窗口裡選的位置）。存好後請關掉這個頁面，改用新的文件；存檔文件夾不變，進度會接著用。');
   }
   function paintRelease(rel) {
     const bar = document.getElementById('release-bar');
@@ -1283,7 +1283,8 @@
   }
 
   // ---------- 導出 ----------
-  const baseName = () => S.proj.fileName.replace(/\.xlsx$/i, '');
+  // 以前導入的稿件，表格名裡可能還帶著上一手導出時加的後綴：這裡再去一次
+  const baseName = () => BC.dicts.tableName(S.proj.fileName, S.proj.color || '');
 
   /**
    * 導出週報：一份乾淨的表格，只有自己這部分的行（稿件裡本來就只有自己顏色的行）。
@@ -1314,7 +1315,7 @@
     const out = await X.build(table, '週報', [14, 12, 46].concat(cols.map(() => 46)));
     const name = [baseName(), proj.color || '', STAGE_NAME[stage], '週報', new Date().toISOString().slice(0, 10)].filter(Boolean).join('_') + '.xlsx';
     download(out, wd.safeName ? wd.safeName(name) : name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    toast('已導出週報：' + (table.length - 1) + ' 行，' + cols.length + ' 列譯文。文件在瀏覽器的下載文件夾裡。');
+    toast('已生成週報：' + (table.length - 1) + ' 行，' + cols.length + ' 列譯文。請在瀏覽器的下載或保存窗口裡把它存好。');
   }
 
   async function exportXlsx() {
@@ -1412,7 +1413,7 @@
     const out = await X.patchCols(wb, proj.sheetIdx, byCol, formulas);
     // 文件名帶上顏色：幾個人交上來的才分得出是誰的（和週報的文件名同一個順序）。
     // 稿件沒有顏色（表格沒有顏色列、按「全部」導入、統一階段）時不寫這一段
-    const name = wd.safeName([proj.fileName.replace(/\.xlsx$/i, ''), stage === 'unify' ? '' : proj.color || '', STAGE_NAME[stage] || '初翻', stamp()].filter(Boolean).join('_')) + '.xlsx';
+    const name = wd.safeName([BC.dicts.tableName(proj.fileName, proj.color || ''), stage === 'unify' ? '' : proj.color || '', STAGE_NAME[stage] || '初翻', stamp()].filter(Boolean).join('_')) + '.xlsx';
     download(out, name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     const missing = [];
     if (stage === 'first' && !(cols.first >= 0)) missing.push('初翻留檔');
@@ -1427,15 +1428,16 @@
     const rowsText = (list) => list.slice(0, SHOW).join('、') + (list.length > SHOW ? ' 等，共 ' + list.length + ' 行' : '');
     const lines = [];
     if (res.name) {
-      lines.push(h('div', null, '已導出「' + res.name + '」，寫回 ' + res.written + ' 格。原文件沒有改動。'));
-      lines.push(h('div', { class: 'muted' }, '文件在瀏覽器的下載文件夾裡，請把它交給負責人。'));
+      // 文件是交給瀏覽器去保存的，之後存到了哪、存成了沒有，工具並不知道：只說「已生成」，不替瀏覽器說它在下載文件夾
+      lines.push(h('div', null, '已生成「' + res.name + '」，寫回 ' + res.written + ' 格。原文件沒有改動。'));
+      lines.push(h('div', { class: 'muted' }, '瀏覽器會把它存到下載文件夾，或者彈出窗口讓你選位置。保存好之後，請把它交給負責人。'));
     } else {
       lines.push(h('div', null, res.skipped.length ? '沒有寫出任何格子，也沒有生成文件。' : '內容和原文件相同，沒有需要寫回的格子，沒有生成文件。'));
     }
     if (res.skipped.length) lines.push(h('div', { class: 'export-warn' }, h('b', null, '有 ' + res.skipped.length + ' 行沒有覆蓋：'), '表格裡這些行已經被改成別的內容（可能是別人更新過），請人工核對。', h('div', null, '行號：' + rowsText(res.skipped))));
     if (res.formulas && res.formulas.length) lines.push(h('div', { class: 'export-warn' }, h('b', null, '有 ' + res.formulas.length + ' 格是公式，沒有寫：'), h('div', null, res.formulas.slice(0, SHOW).join('、') + (res.formulas.length > SHOW ? ' 等' : ''))));
     if (res.missing && res.missing.length) lines.push(h('div', { class: 'export-warn' }, '表格裡沒有「' + res.missing.join('」「') + '」列，這部分沒有寫出。'));
-    BC.ui.dialog(res.name ? '導出完成' : '沒有導出', h('div', { class: 'form', id: 'export-result' }, lines), [{ text: '知道了', primary: true, onclick: (close) => close() }]);
+    BC.ui.dialog(res.name ? '已生成導出文件' : '沒有導出', h('div', { class: 'form', id: 'export-result' }, lines), [{ text: '知道了', primary: true, onclick: (close) => close() }]);
   }
 
   async function exportTmx() {

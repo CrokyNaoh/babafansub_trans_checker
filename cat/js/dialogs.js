@@ -178,7 +178,9 @@
       const stageName = BC.app.STAGE_NAME[stage];
       // 同一份表格裡有幾個工作表時，第一個以外的要把工作表名寫進稿件名：不然第二個工作表會被當成「已經導入過」
       const sheetPart = content.length > 1 && sheetIdx !== content[0] ? '・' + wb.sheets[sheetIdx].name.replace(/[\\/:*?"<>|]/g, '_') : '';
-      const name = (chosen === ALL ? base + sheetPart : base + sheetPart + '・' + (chosen || '未分配')) + '・' + stageName;
+      // 拿來導入的常常是上一個人用本工具導出的文件：把文件名結尾那段導出時加的後綴去掉再當表格名，不然每過一手就長一段
+      const table = BC.dicts.tableName(base, chosen === ALL ? '' : chosen);
+      const name = (chosen === ALL ? table + sheetPart : table + sheetPart + '・' + (chosen || '未分配')) + '・' + stageName;
       let handle = null;
       if (useDisk) {
         // 存檔文件夾裡已經有這份稿件的進度（同一份表格、同樣的顏色和階段）：不能拿新的空稿去蓋掉它
@@ -210,7 +212,7 @@
       if (useDisk) handle = await wd.csv(name, true);   // 到這裡才建文件：前面出錯不會留下空文件
       const now = Date.now();
       await store.createProject({
-        id, name, fileName: file.name, sheetIdx, sheetName: wb.sheets[sheetIdx].name,
+        id, name, fileName: table + '.xlsx', sheetIdx, sheetName: wb.sheets[sheetIdx].name,
         cols: { ja, zh, color: ci, tag: cols.tag, dup: cols.dup, file: cols.file, review: cols.review, proof: cols.proof, first: cols.first, note: cols.note },
         color: chosen === ALL ? null : chosen, stage, ghost: stage === 'first' && ghost,
         remote: { project: cfg.info.project, code: cfg.info.code }, limit: cfg.info.limit, lineLimit: cfg.info.lineLimit, sameLines: cfg.info.sameLines,

@@ -191,5 +191,23 @@
     return { hasInfo: at >= 0, info, warnings, sheets, ignored };
   }
 
-  BC.dicts = { rowMark, withMark, MARK_TITLE, detectCols, parseTermRows, parseTermFile, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig, INFO_ROWS };
+  /**
+   * 表格名：文件名去掉擴展名，再去掉結尾由本工具導出時加的後綴。
+   * 導出的文件會直接交給下一個人再導入（初翻 → 校對 → 回看），不去掉的話每過一手文件名就長一段。
+   * 認的形式是結尾的「_階段_時間」（時間是四位數字-四位數字），前面可以有「_顏色」；疊了幾層去幾層；
+   * 最後面若還有瀏覽器給重名下載加的「 (1)」也一併去掉（只在它前面確實是本工具的後綴時）。
+   * 顏色那一段只在它正好等於 color（這次導入選的顏色）時才去，免得誤刪表格名本身的內容。不符合這個形式的名字原樣返回
+   */
+  function tableName(fileName, color) {
+    const base = String(fileName || '').replace(/\.xlsx$/i, '');
+    const SUFFIX = /^(.*)_(?:初翻|校對|回看|統一)_\d{4}-\d{4}$/;
+    let name = base.replace(/^(.*_(?:初翻|校對|回看|統一)_\d{4}-\d{4})\s*\(\d+\)$/, '$1');
+    for (let m = SUFFIX.exec(name); m; m = SUFFIX.exec(name)) {
+      name = m[1];
+      if (color && name.endsWith('_' + color)) name = name.slice(0, -(color.length + 1));
+    }
+    return name.trim() || base;
+  }
+
+  BC.dicts = { tableName, rowMark, withMark, MARK_TITLE, detectCols, parseTermRows, parseTermFile, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig, INFO_ROWS };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

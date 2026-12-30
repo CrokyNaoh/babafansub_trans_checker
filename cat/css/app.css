@@ -1,15 +1,18 @@
 /* 三套外觀共用同一份結構，只換這組變量。默認 B：參考 Excel 和 Trados。 */
+/* --hl 是校對改動的黃色底色，--hl2 是回看、統一改動的綠色底色。原來是 #ffe476、#a6ebc4（暗色是半透明的黃 32%、綠 30%），太重，
+   用戶 2026-12-30 看對比圖重新選的：淺色外觀黃 #ffe9b0（稍偏橙，在淡黃的編輯行上還分得出）、綠 #d8f5e3；
+   暗色外觀改用實心的暗色 #4a4220、#24483a（半透明的在不同底色的行上忽深忽淺，調淡了又看不清） */
 body[data-theme="b"] {
   --bg: #e8eaed; --chrome: #f3f4f6; --chrome-ink: #1f2329; --chrome-line: #d0d4da; --surface: #ffffff; --row-a: #ffffff; --row-b: #f1f5fa; --head: #e9ecf0; --gutter: #e9ecf0; --st-bg: #f7f8fa;
   --line: #d3d8df; --cell-line: #d3d8df; --ink: #16191f; --ink-2: #30363f; --muted: #6f7885; --accent: #1e7145; --btn: #ffffff; --btn-line: #c9ced6; --active-row: #fffbe6;
-  --err: #d92d3a; --warn: #c96a00; --term: #2468d8; --trans: #7b4fc9; --ok: #1e7145; --hl: #ffe476; --hl2: #a6ebc4; --del-bg: #ffe0dd; --del: #a1281d; --ghost: #a3abb8; --note: #b45f06; --box-proof: #e0aa00; --box-review: #2fa866;
+  --err: #d92d3a; --warn: #c96a00; --term: #2468d8; --trans: #7b4fc9; --ok: #1e7145; --hl: #ffe9b0; --hl2: #d8f5e3; --del-bg: #ffe0dd; --del: #a1281d; --ghost: #a3abb8; --note: #b45f06; --box-proof: #e0aa00; --box-review: #2fa866;
   --radius: 3px; --pad-y: 5px; --pad-x: 9px; --font: 14.5px; --shadow: 0 0 0 1px #c9ced6; --gap: 8px; --tip: #23272e;
   --easy: #0b7f86; --miss: #c96a00; --tip-bg: #ffffff; --tip-ink: #16191f; --tip-line: #c9ced6; --on-accent: #ffffff; --cd: #93a0b5; --cd-ghost: #8194b4;
 }
 body[data-theme="a"] {
   --bg: #f6f6f8; --chrome: #ffffff; --chrome-ink: #1c1c21; --chrome-line: #ececf0; --surface: #ffffff; --row-a: #ffffff; --row-b: #f4f4f7; --head: #fafafb; --gutter: transparent; --st-bg: transparent;
   --line: #e9e9ee; --cell-line: transparent; --ink: #1c1c21; --ink-2: #4a4a55; --muted: #9494a0; --accent: #e0527a; --btn: #ffffff; --btn-line: #e3e3ea; --active-row: #fdeef3;
-  --err: #d92d3a; --warn: #c96a00; --term: #2468d8; --trans: #7b4fc9; --ok: #16a063; --hl: #ffe476; --hl2: #a6ebc4; --del-bg: #ffe0dd; --del: #a1281d; --ghost: #b4b4bf; --note: #b45f06; --box-proof: #e6b400; --box-review: #2fa866;
+  --err: #d92d3a; --warn: #c96a00; --term: #2468d8; --trans: #7b4fc9; --ok: #16a063; --hl: #ffe9b0; --hl2: #d8f5e3; --del-bg: #ffe0dd; --del: #a1281d; --ghost: #b4b4bf; --note: #b45f06; --box-proof: #e6b400; --box-review: #2fa866;
   --radius: 12px; --pad-y: 9px; --pad-x: 14px; --font: 14.5px; --shadow: 0 1px 2px rgba(20, 20, 40, .05), 0 8px 24px rgba(20, 20, 40, .06); --gap: 12px; --tip: #23272e;
   --easy: #0b7f86; --miss: #c96a00; --tip-bg: #ffffff; --tip-ink: #1c1c21; --tip-line: #dcdce4; --on-accent: #ffffff; --cd: #93a0b5; --cd-ghost: #8194b4;
 }
@@ -18,7 +21,7 @@ body[data-theme="a"] {
 body[data-theme="c"] {
   --bg: #131418; --chrome: #1a1c22; --chrome-ink: #e9e9ee; --chrome-line: #262931; --surface: #1a1c22; --row-a: #1a1c22; --row-b: #20232a; --head: #16181d; --gutter: #16181d; --st-bg: transparent;
   --line: #2a2d36; --cell-line: #2a2d36; --ink: #e9e9ee; --ink-2: #b9bbc6; --muted: #7f8290; --accent: #ff7aa2; --btn: #23262e; --btn-line: #30343e; --active-row: #2b2430;
-  --err: #dd7c82; --warn: #ffa94d; --term: #6ea8ff; --trans: #b69cff; --ok: #3ecf8e; --hl: rgba(255, 214, 10, .32); --hl2: rgba(62, 207, 142, .3); --del-bg: rgba(255, 107, 116, .2); --del: #ff9aa0; --ghost: #5d606c; --note: #ffa94d; --box-proof: #b98f00; --box-review: #2a8f58;
+  --err: #dd7c82; --warn: #ffa94d; --term: #6ea8ff; --trans: #b69cff; --ok: #3ecf8e; --hl: #4a4220; --hl2: #24483a; --del-bg: rgba(255, 107, 116, .2); --del: #ff9aa0; --ghost: #5d606c; --note: #ffa94d; --box-proof: #b98f00; --box-review: #2a8f58;
   --radius: 8px; --pad-y: 8px; --pad-x: 12px; --font: 14.5px; --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .35); --gap: 10px; --tip: #000;
   --easy: #7aa7b8; --miss: #ffa94d; --tip-bg: #2a2e38; --tip-ink: #e9e9ee; --tip-line: #3d424e; --on-accent: #1a1c22; --cd: #717e96; --cd-ghost: #7787a6; color-scheme: dark;
 }

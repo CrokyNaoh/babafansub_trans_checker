@@ -836,8 +836,11 @@ const log = (...a) => console.log('·', ...a);
   // 導出的結果用要手動關的對話框告知：寫明文件名、寫了幾格、文件在哪
   await page.waitForSelector('#export-result', { timeout: 180000 });
   await page.screenshot({ path: path.join(outDir, 'export_result.png') });
+  assert.equal(await page.textContent('dialog[open] .dlg-head b'), '已生成導出文件');
   const exportText = await closeExport();
   assert.ok(exportText.includes(dl.suggestedFilename()) && /寫回 \d+ 格/.test(exportText) && /下載文件夾/.test(exportText), '導出結果要寫明文件名和去向：' + exportText);
+  // 文件交給瀏覽器保存之後存到了哪，工具不知道：只能說「已生成」，不能斷言它在下載文件夾裡
+  assert.ok(/已生成「/.test(exportText) && /或者彈出窗口讓你選位置/.test(exportText) && !/文件在瀏覽器的下載文件夾裡/.test(exportText), exportText);
   const out = path.join(outDir, 'export.xlsx');
   await dl.saveAs(out);
   assert.match(dl.suggestedFilename(), /^scenario_紅色_初翻_\d{4}-\d{4}\.xlsx$/, '交稿的文件名要帶顏色：' + dl.suggestedFilename());
@@ -944,7 +947,8 @@ const log = (...a) => console.log('·', ...a);
 
   // ---------- 工具函數：導入一份表格、導出並讀回 ----------
   const S = (fn, arg) => page.evaluate(fn, arg);
-  const importFile = async (file, stageName, ghost) => {
+  // table：稿件名裡的表格名。文件名帶著本工具導出時加的後綴時，表格名和文件名不同，要另外給
+  const importFile = async (file, stageName, ghost, table) => {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), (async () => { await page.click('#btn-projects'); await page.click('dialog button:has-text("導入新的 Excel")'); })()]);
     await chooser.setFiles(file);
     await page.waitForSelector('dialog .chips .chip-btn');
@@ -952,7 +956,7 @@ const log = (...a) => console.log('·', ...a);
     await page.click('dialog .chip-btn:text-is("' + stageName + '")');
     if (ghost) await page.click('dialog .chip-btn:text-is("顯示原文")');
     await page.click('dialog .dlg-foot button.primary');
-    await page.waitForFunction((n) => document.getElementById('proj-name').textContent === n, path.basename(file, '.xlsx') + '・紅色・' + stageName, { timeout: 60000 });
+    await page.waitForFunction((n) => document.getElementById('proj-name').textContent === n, (table || path.basename(file, '.xlsx')) + '・紅色・' + stageName, { timeout: 60000 });
     await waitSaved(/已保存/);
   };
   const exportTo = async (name) => {
@@ -1997,6 +2001,28 @@ const log = (...a) => console.log('·', ...a);
     const out = await exportTo('weekcopy_out.xlsx');
     assert.ok(![...out.values()].some((c) => c.some((v) => String(v || '').includes('待統一'))), '正常導出的表格裡不能有「待統一」');
     log('週報待統一', '抄作業空行每個譯文列都寫；解鎖自己翻的照實導出；稿件和交稿表格不受影響');
+  }
+  // ---------- 導出的文件交給下一個人再導入：文件名裡工具加的後綴要去掉，不然每過一手長一段 ----------
+  {
+    const f = await mk('chain_紅色_初翻_1230-0442_紅色_校對_1231-0910 (1).xlsx', [['f', '紅色', '', '', '一行目', '校對稿', '校對稿', '初翻稿', '']]);
+    await importFile(f, '回看', false, 'chain');
+    assert.equal(await page.textContent('#proj-name'), 'chain・紅色・回看', '稿件名用去掉後綴的表格名');
+    await S(() => BC.grid.setZh(BC.app.S.rows[0], '回看改了'));
+    await exportTo('chain_out.xlsx');
+    assert.match(exportTo.lastName, /^chain_紅色_回看_\d{4}-\d{4}\.xlsx$/, exportTo.lastName);
+    const w = await weekly('chain_weekly.xlsx');
+    assert.match(w.name, /^chain_紅色_回看_週報_/);
+    // 同一張表、同顏色、同階段再導入一次（哪怕是另一個時間導出的）：撞名，擋住，不覆蓋
+    const again = await mk('chain_紅色_校對_0101-0101.xlsx', [['f', '紅色', '', '', '一行目', '另一版', '另一版', '初翻稿', '']]);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), (async () => { await page.click('#btn-projects'); await page.click('dialog button:has-text("導入新的 Excel")'); })()]);
+    await chooser.setFiles(again);
+    await page.click('dialog .chip-btn:has-text("紅色")');
+    await page.click('dialog .chip-btn:has-text("回看")');
+    await page.click('dialog .dlg-foot button.primary');
+    await page.waitForSelector('.toast.error:has-text("已經導入過了")');
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '回看改了', '被擋住之後原來的稿件和譯文不變');
+    for (let k = 0; k < 3 && await page.$('dialog[open] .dlg-head .x'); k++) await page.click('dialog[open] .dlg-head .x');
+    log('文件名後綴', '導入時去掉；稿件名 chain・紅色・回看；再導出 ' + exportTo.lastName);
   }
   // ---------- 工具本身的新版本：提示、下載、過舊必須更新 ----------
   {

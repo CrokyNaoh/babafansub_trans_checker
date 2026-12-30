@@ -507,3 +507,19 @@ test('tm.changes: 改了哪幾處，連刪掉的內容一起給出', () => {
   assert.deepEqual(changes('好𠮷', '好'), [{ s: 1, e: 1, old: '𠮷' }]);
   assert.deepEqual(changes('字'.repeat(401), '字'), [], '太長的不比');
 });
+
+test('dicts.tableName: 去掉文件名結尾由本工具導出時加的後綴', () => {
+  const { tableName } = globalThis.BC.dicts;
+  assert.equal(tableName('稿子.xlsx', '紅色'), '稿子');
+  assert.equal(tableName('稿子_紅色_初翻_1230-0442.xlsx', '紅色'), '稿子');
+  assert.equal(tableName('稿子_已校_回看_1230-0442.xlsx', '紅色'), '稿子_已校', '舊格式沒有顏色；表格名本身帶的字不動');
+  assert.equal(tableName('稿子_紅色_初翻_1230-0442_紅色_校對_1231-0910.xlsx', '紅色'), '稿子', '疊了兩層');
+  assert.equal(tableName('稿子_紅色_初翻_1230-0442 (1).xlsx', '紅色'), '稿子', '瀏覽器給重名下載加的 (1)');
+  assert.equal(tableName('稿子 (1).xlsx', '紅色'), '稿子 (1)', '前面不是本工具的後綴時，(1) 不動');
+  assert.equal(tableName('稿子_藍色_初翻_1230-0442.xlsx', '紅色'), '稿子_藍色', '顏色不是這次選的就不去');
+  assert.equal(tableName('稿子_紅色_初翻_1230-0442.xlsx', ''), '稿子_紅色', '沒有顏色的稿件只去階段和時間');
+  assert.equal(tableName('稿子_統一_1230-0442.XLSX', ''), '稿子');
+  assert.equal(tableName('_初翻_1230-0442.xlsx', ''), '_初翻_1230-0442', '去完什麼都不剩時保留原名');
+  assert.equal(tableName('稿子_初翻_20261230.xlsx', '紅色'), '稿子_初翻_20261230', '不是這個形式的不動');
+  assert.equal(tableName('稿子_紅色_初翻_週報_2026-12-30.xlsx', '紅色'), '稿子_紅色_初翻_週報_2026-12-30');
+});
