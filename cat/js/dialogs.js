@@ -254,7 +254,9 @@
     box.append(h('div', { class: 'wd-row' },
       h('span', null, st.has ? '存檔文件夾：' + st.name : '還沒有選擇存檔文件夾'),
       st.has && !st.granted ? h('button', { class: 'primary', onclick: guard(async () => { if (await wd.grant()) await A.afterWorkDir(); await again(); }) }, '允許使用') : null,
-      h('button', { class: 'link', onclick: guard(async () => { await A.changeWorkDir(); await again(); }) }, st.has ? '改用別的文件夾' : '選擇')));
+      h('button', { class: 'link', onclick: guard(async () => { await A.changeWorkDir(); await again(); }) }, st.has ? '改用別的文件夾' : '選擇'),
+      // 稿件開著的時候看不到首頁，平時是從這裡換文件夾的：「換電腦接著翻」的入口這裡也要有
+      st.has ? h('button', { class: 'link', id: 'btn-projects-sync', onclick: () => syncGuide() }, '換電腦接著翻？') : null));
     if (!st.granted) {
       box.append(lone(), h('div', { class: 'muted' }, st.has ? '重開瀏覽器後要再允許一次，之後稿件會列在這裡。' : '選好之後才能導入和打開稿件。'));
       return;

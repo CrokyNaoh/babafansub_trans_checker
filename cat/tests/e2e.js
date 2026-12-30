@@ -2050,6 +2050,14 @@ const log = (...a) => console.log('·', ...a);
     await pA.close(); await pB.close();
     log('兩個標籤頁', '各開一份，刷新後回到自己的那一份');
   }
+  // 「我的稿件」窗口裡存檔文件夾那一行也有「換電腦接著翻？」（稿件開著時看不到首頁，換文件夾是從這裡換的）
+  {
+    await page.click('#btn-projects');
+    await page.click('#btn-projects-sync');
+    assert.ok(/不要兩台電腦同時開著同一份稿件/.test(await page.textContent('#sync-guide')));
+    for (let k = 0; k < 2; k++) await page.click('dialog[open] >> nth=-1 >> .dlg-head .x');
+    assert.equal(await page.$$eval('dialog[open]', (e) => e.length), 0);
+  }
   // ---------- 工具本身的新版本：提示、下載、過舊必須更新 ----------
   {
     const ver = await page.evaluate(() => BC.config.version);
