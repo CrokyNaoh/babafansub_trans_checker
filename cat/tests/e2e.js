@@ -746,6 +746,15 @@ const log = (...a) => console.log('·', ...a);
   await page2.waitForSelector('.wd-item');
   await page2.waitForTimeout(500);
   assert.deepEqual([await page2.$$eval('.toast.error', (e) => e.length), await page2.evaluate(() => !!BC.app.S.proj)], [0, false], '自動打開被佔著的稿件時不該報錯');
+  // 首頁存檔文件夾那一行有「換電腦接著翻？」：點開是說明；使用說明裡也有入口
+  await page2.click('#btn-wd-sync');
+  assert.ok(/不要兩台電腦同時開著同一份稿件/.test(await page2.textContent('#sync-guide')) && /改用別的文件夾/.test(await page2.textContent('#sync-guide')));
+  await page2.click('dialog[open] .dlg-foot button.primary');
+  assert.equal(await page2.$$eval('dialog[open]', (e) => e.length), 0);
+  await page2.evaluate(() => BC.dialogs.help());
+  await page2.click('#btn-help-sync');
+  assert.equal(await page2.$$eval('#sync-guide', (e) => e.length), 1);
+  for (let k = 0; k < 2; k++) await page2.click('dialog[open] >> nth=-1 >> .dlg-head .x');
   await page2.click('.wd-item:has-text("scenario・紅色・初翻")');
   await page2.waitForSelector('.toast.error:has-text("已經在另一個標籤頁打開")');
   log('第二個標籤頁', await page2.textContent('.toast.error'));

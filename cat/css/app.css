@@ -436,7 +436,10 @@ dialog.dlg.busy { width: auto; }
 .list .item { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .list .item:last-child { border-bottom: 0; }
 .list .item > div { flex: 1; min-width: 0; }
-.help ul { margin: 0 0 10px; padding-left: 20px; }
+.help ul, .help ol { margin: 0 0 10px; padding-left: 20px; }
+.help p { margin: 0 0 10px; }
+.help ol li, #sync-guide ul li { margin-bottom: 3px; }
+#sync-guide { max-width: 620px; }
 
 #toasts { position: fixed; right: 16px; bottom: 34px; z-index: 100; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
 /* 右下角的提示和鼠標懸浮框是同一種樣子，跟著外觀走（原來是黑底白字、錯誤整塊深紅，在淺色外觀裡太重；用戶 2026-12-30 選的 1c）。

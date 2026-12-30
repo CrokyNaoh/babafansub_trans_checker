@@ -521,6 +521,34 @@
     });
   }
 
+  /**
+   * 「換電腦接著翻」的說明。工具自己不做同步：進度都在存檔文件夾裡，使用者把這個文件夾放進會自動同步的網盤目錄即可。
+   * 不寫死某一家網盤（有的組員用不了 OneDrive）。入口在首頁存檔文件夾那一行和使用說明裡
+   */
+  function syncGuide() {
+    const li = (...t) => h('li', null, t);
+    dialog('換電腦接著翻', h('div', { class: 'help', id: 'sync-guide' },
+      h('p', null, '進度都保存在你選的存檔文件夾裡。把這個文件夾放進會自動同步的網盤目錄（OneDrive、堅果雲這類帶「同步文件夾」的網盤），另一台電腦上就能接著翻，不用拷文件。'),
+      h('h4', null, '怎麼設（每台電腦做一次）'),
+      h('ol', null,
+        li('先關掉譯稿台的頁面。在網盤的同步目錄裡新建一個文件夾，把現在存檔文件夾裡的文件全部移進去（每份稿件是 …_譯文.csv 和 …_原表.xlsx 兩個，要成對移）。'),
+        li('把這個文件夾設成一直保留在本機（OneDrive 是右鍵選「始終保留在此設備上」）。不設的話，網盤可能只在本機留一個空殼。'),
+        li('回到這裡，在首頁點「改用別的文件夾」，選它，瀏覽器詢問時點允許。'),
+        li('另一台電腦：登錄同一個網盤賬號，等同步完成，同樣設成保留在本機，再打開譯稿台選同一個文件夾。')),
+      h('h4', null, '平時要注意'),
+      h('ul', null,
+        li(h('b', null, '不要兩台電腦同時開著同一份稿件。')),
+        li('換電腦之前先按 Ctrl+S，等網盤顯示同步完成，再關掉頁面；到另一台後也先等同步完成再打開。'),
+        li('只適合同一個人的幾台電腦。不要幾個人共用同一個存檔文件夾，會互相覆蓋。'),
+        li('進度文件（…_譯文.csv）不要直接發給別人。交稿用「導出」，交週報用「導出週報」。')),
+      h('h4', null, '可能遇到'),
+      h('ul', null,
+        li('「保存失敗，點此重試」：網盤正好在上傳那個文件，點一下重試即可，譯文不會丟。'),
+        li('打開稿件時列出差異、問你用哪一邊：一般選文件裡的（另一台電腦上剛翻的）。拿不準先不要選，截圖問負責人。'),
+        li('文件夾裡多出名字後面帶電腦名的文件：那是網盤的衝突副本，說明兩邊同時改過。不要刪，截圖問負責人。'))
+    ), [{ text: '知道了', primary: true, onclick: (close) => close() }]);
+  }
+
   function help() {
     const li = (...t) => h('li', null, t);
     const KEYS = [
@@ -543,6 +571,7 @@
         li('導入：點左上角的稿件名（或首頁）導入負責人派發的 Excel，選自己負責的顏色和現在的階段。'),
         li('翻譯：在右邊一列填譯文，隨時可以關掉，下次打開會回到上次的位置。'),
         li('交稿：點上方的「導出」，瀏覽器會下載一份新的 Excel，把它交給負責人。')),
+      h('p', null, '有兩台電腦、想換著翻：', h('button', { type: 'button', class: 'link', id: 'btn-help-sync', onclick: () => syncGuide() }, '換電腦接著翻'), '。'),
       h('h4', null, '快捷鍵'),
       h('table', { class: 'keys' }, KEYS.map(([k, v]) => h('tr', null, h('th', null, k), h('td', null, v)))),
       h('h4', null, '顏色的意思'),
@@ -574,5 +603,5 @@
     ), []);
   }
 
-  BC.dialogs = { importWizard, projects, dicts, tm, reference, addTerm, myTerms, exportMenu, help };
+  BC.dialogs = { importWizard, projects, dicts, tm, reference, addTerm, myTerms, exportMenu, help, syncGuide };
 })(globalThis.BC = globalThis.BC || {});

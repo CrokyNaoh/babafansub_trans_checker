@@ -1547,6 +1547,7 @@
     on('blocker-btn', attachOrGrant);
     on('btn-wd-old', () => D.projects());
     on('btn-wd-change', changeWorkDir);
+    on('btn-wd-sync', () => D.syncGuide());
     await wd.load();
     await paintWelcome();
     on('btn-projects', () => D.projects());
