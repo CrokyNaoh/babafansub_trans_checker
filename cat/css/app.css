@@ -388,6 +388,7 @@ i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 
 #panel .note-box, #panel button.link { font-size: 13.5px; }
 .p-meta { padding: 2px 12px 0; font-size: 12.5px; color: var(--muted); }
 .p-meta.over { color: var(--err); font-weight: 700; }
+.p-actions button svg.i { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
 .p-actions { padding: 6px 12px 9px; display: flex; gap: 6px; flex-wrap: wrap; }
 .lock-note { margin: 0 12px 8px; padding: 5px 9px; border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--head); color: var(--ink-2); font-size: 13px; }
 .note-box { width: 100%; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); padding: 6px 8px; resize: vertical; min-height: 50px; background: var(--btn); color: var(--ink); line-height: 1.5; display: block; }

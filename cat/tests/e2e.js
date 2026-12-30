@@ -1067,14 +1067,15 @@ const log = (...a) => console.log('·', ...a);
     await S((i) => { BC.grid.setZh(BC.app.S.rows[i], ''); }, gj);   // 清回空格，後面的行數統計不受影響
     await page.keyboard.press('Tab');
     assert.equal(await S((i) => BC.app.S.rows[i].zh, gj), '');
-    // 同一趟進入裡，打了字又刪掉、內容回到和原文一樣：仍然算空格
+    // 同一趟進入裡，打了字又刪掉、內容回到和原文一樣：1.1 起算譯文——手動改過就算（漢字和原文一樣的詞要求刪掉重打，重打出來自然和原文一樣）。
+    // 1.0 是「仍然算空格」；撤銷回原文的仍然不算，另有測試
     {
       const g2 = await S(() => BC.app.S.rows.findIndex((r, i) => i > 45 && r.zh === '' && !r.lock && !/\n/.test(r.ja)));
       await S((i) => BC.grid.focusRow(BC.app.S.rows[i], true), g2);
       await page.keyboard.press('Control+End');
       await page.keyboard.insertText('字');
       await page.keyboard.press('Backspace');
-      assert.equal(await S((i) => BC.app.S.rows[i].zh, g2), '', '同一趟裡打了字又刪掉，仍然算空格');
+      assert.equal(await S((i) => BC.app.S.rows[i].zh === BC.app.S.rows[i].ja, g2), true, '同一趟裡打了字又刪掉：手動改過，算譯文');
       // 把內容刪光後，在同一格裡再點一下（左鍵、右鍵）：不能把原文悄悄放回輸入框
       await page.keyboard.press('Control+A');
       await page.keyboard.press('Delete');
@@ -1690,6 +1691,8 @@ const log = (...a) => console.log('·', ...a);
     await page.keyboard.press('Tab');
     await waitSaved(/已保存/);
     const opts = () => page.$$eval('#filter option[data-name]', (els) => Object.fromEntries(els.map((e) => [e.value, e.hidden ? null : e.textContent])));
+    // 下拉裡的行數是跟著進度欄刷新的，而進度欄在改動之後 0.3 秒才刷新：等它刷新了再比（以前直接讀，偶爾讀到刷新之前的）
+    await page.waitForFunction(() => /（2）/.test(document.querySelector('#filter option[value=errAll]').textContent), null, { timeout: 5000 });
     assert.deepEqual(await opts(), { errAll: '全部錯誤（2）', errWord: '錯詞（1）', errKana: null, errFmt: '格式錯誤（1）', errCode: null, infoAll: '全部提醒（2）', miss: null, dup: '相同原文譯文不一致（2）' });
     for (const [value, want] of [['errWord', [5]], ['errFmt', [4]], ['errAll', [4, 5]], ['dup', [0, 1]], ['infoAll', [0, 1]]]) {
       await page.selectOption('#filter', value);
@@ -1906,6 +1909,18 @@ const log = (...a) => console.log('·', ...a);
       assert.match(w.name, /^codes2_紅色_初翻_週報_/);
       assert.deepEqual([...w.rows.values()], [['file', '標籤', '原文', '初翻'], ['f', '', '#Name[1]こんにちは'], ['f', '', 'さようなら'], ['f', '', '#Scale[1.2]おはよう']].map((c, k) => (k ? c : c)), JSON.stringify([...w.rows.values()]));
     }
+    {
+      // 按鍵和 Excel 一樣：Enter 到下一行、Shift+Enter 到上一行。Enter 不把沒動過的灰色原文存成譯文
+      await rowLoc(1).locator('textarea').click();
+      assert.deepEqual(await page.$$eval('#panel .p-actions button', (els) => els.map((e) => [e.textContent, e.querySelectorAll('svg').length])), [['直接採用原文', 0], ['鎖定這一行', 1]], '右側兩個按鈕；鎖定的那個前面有鎖的圖標');
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await S(() => [BC.app.S.active.i, BC.app.S.rows[1].zh]), [2, ''], 'Enter 到下一行，灰色原文不算譯文');
+      await page.keyboard.press('Shift+Enter');
+      assert.deepEqual(await S(() => [BC.app.S.active.i, BC.app.S.rows[2].zh]), [1, '']);
+      // 初翻階段沒有「已看」和「未看」
+      assert.ok(/^已譯 /.test(await page.textContent('#progress')) && !(await page.isVisible('#btn-next-unseen')), await page.textContent('#progress'));
+      await page.evaluate(() => document.activeElement.blur());
+    }
     const hoverInsert = async (n, code) => {
       await rowLoc(n).locator('.c-ja .cd', { hasText: code }).hover();
       await page.waitForSelector('#tip:visible button:has-text("插入到譯文")');
@@ -1997,6 +2012,85 @@ const log = (...a) => console.log('·', ...a);
     } catch (e) { log('六萬行時的內存', '讀不到：' + e.message); }
     await page.evaluate(() => { const A = BC.app.S; A.rows = window.__keepRows; delete window.__keepRows; BC.grid.mount(A); });
   }
+  // ---------- 不用翻的原文：只由引號、括號、問號歎號、成對的省略號和破折號等組成的，光標經過就成為譯文 ----------
+  {
+    const line = (ja) => ['f', '紅色', '', '', ja, '', '', '', ''];
+    const JA = ['「……！」', '……', '…', '――', '【女主名】？', 'こんにちは', '（——）♪～', '———', 'おはよう', 'さようなら', '？？'];
+    const f = await mk('pass.xlsx', JA.map(line));
+    await importFile(f, '初翻', true);                    // 開著「空格顯示原文」
+    await rowLoc(0).locator('textarea').click();
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '', '人還停在上面時不算');
+    for (let k = 0; k < 8; k++) await page.keyboard.press('Enter');     // 走過前 8 行，停在第 9 行上
+    await page.evaluate(() => document.activeElement.blur());
+    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => r.zh)), ['「……！」', '……', '', '', '【女主名】？', '', '（——）♪～', '', '', '', ''],
+      '符合的照用原文；單個省略號、日文破折號、要翻的句子、奇數個破折號都仍然是空的');
+    // 手動改過再改回和原文一樣：算譯文（漢字一樣的詞要求刪掉重打）。撤銷回原文的不算
+    await rowLoc(5).locator('textarea').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Backspace');           // 刪掉最後一個字
+    await page.keyboard.insertText('は');             // 再打回去，和原文一模一樣
+    await page.keyboard.press('Enter');
+    assert.equal(await S(() => BC.app.S.rows[5].zh), 'こんにちは', '刪了又打回去：算譯文');
+    // 下面每種情況各用一行還沒動過的（存過譯文的格子清空後不再顯示灰色原文，不能拿同一行反覆試）
+    await rowLoc(3).locator('textarea').click();      // 原文「――」
+    await page.keyboard.press('End');
+    await page.keyboard.insertText('啊');
+    await page.keyboard.press('Backspace');           // 加了字又用退格刪掉：也是手動改過
+    await page.keyboard.press('Enter');
+    assert.equal(await S(() => BC.app.S.rows[3].zh), '――', '加了字又刪掉：算譯文');
+    await rowLoc(2).locator('textarea').click();      // 原文「…」
+    await page.keyboard.press('End');
+    await page.keyboard.insertText('啊');
+    await page.keyboard.press('Control+z');           // 撤銷回原文：反悔，不算
+    assert.equal(await page.evaluate(() => document.activeElement.value), '…');
+    await page.keyboard.press('Enter');
+    assert.equal(await S(() => BC.app.S.rows[2].zh), '', '打了字又撤銷回原文：仍然是空的');
+    await rowLoc(7).locator('textarea').click();      // 原文「———」，沒動過
+    await page.keyboard.press('Shift+Enter');
+    assert.equal(await S(() => BC.app.S.rows[7].zh), '', '只是光標經過：仍然是空的');
+    // 選中整句原文、不先刪，直接打出一模一樣的字：內容從頭到尾沒變過，但確實動手打了，算譯文
+    await rowLoc(8).locator('textarea').click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.insertText('おはよう');
+    await page.keyboard.press('Enter');
+    assert.equal(await S(() => BC.app.S.rows[8].zh), 'おはよう', '選中原文直接重打成一樣的：算譯文');
+    // 手動改回成和原文一樣之後，再打字又撤銷：撤回到的是已經算數的譯文，不能作廢
+    await rowLoc(9).locator('textarea').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.insertText('ら');
+    await page.keyboard.insertText('X');
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.evaluate(() => document.activeElement.value), 'さようなら');
+    await page.keyboard.press('Enter');
+    assert.equal(await S(() => BC.app.S.rows[9].zh), 'さようなら', '改回原文後再打字又撤銷：仍然是譯文');
+    // 停在不用翻的格子上，直接去點右側的備註框：要點得進去，打的字要在（那一格同時被採用成譯文）
+    await rowLoc(10).locator('textarea').click();
+    await page.click('#panel .note-box');
+    await page.keyboard.insertText('備註字');
+    assert.deepEqual(await page.evaluate(() => [document.activeElement.classList.contains('note-box'), document.activeElement.value]), [true, '備註字'], '從不用翻的格子點到備註框，焦點和打的字都不能丟');
+    assert.equal(await S(() => BC.app.S.rows[10].zh), '？？');
+    await page.evaluate(() => document.activeElement.blur());
+    // Ctrl+Alt+Enter 不是「直接採用原文」
+    await rowLoc(2).locator('textarea').click();
+    await page.keyboard.press('Control+Alt+Enter');
+    await page.keyboard.press('Shift+Enter');
+    assert.equal(await S(() => BC.app.S.rows[2].zh), '', 'Ctrl+Alt+Enter 不能把灰色原文存成譯文');
+    // 譯文裡奇數個的省略號、中文破折號是紅色的格式錯誤
+    await S(() => { BC.grid.setZh(BC.app.S.rows[5], '你好…再見———'); });
+    assert.deepEqual(await S(() => BC.app.S.rows[5].fmt.filter((x) => /成對/.test(x))), ['省略號要成對出現（……）：有 1 處是奇數個', '破折號要成對出現（——）：有 1 處是奇數個']);
+    assert.deepEqual(await S(() => [BC.grid.status(BC.app.S.rows[5]).fmt, BC.grid.status(BC.app.S.rows[0]).fmt]), [true, false]);
+    await S(() => { BC.grid.setZh(BC.app.S.rows[5], '你好……再見——'); });
+    assert.deepEqual(await S(() => BC.app.S.rows[5].fmt.filter((x) => /成對/.test(x))), []);
+    // 關著「空格顯示原文」時不生效：格子是空的，光標經過不能自己冒出內容
+    await page.click('#btn-ghost');
+    await S(() => { const r = BC.app.S.rows[1]; BC.grid.setZh(r, ''); });
+    await rowLoc(1).locator('textarea').click();
+    await page.keyboard.press('Enter');
+    assert.equal(await S(() => BC.app.S.rows[1].zh), '', '關著顯示原文時光標經過不填內容');
+    await page.click('#btn-ghost');
+    log('不用翻的原文', '光標經過即成為譯文；奇數個省略號、破折號報格式錯誤');
+  }
   // ---------- 週報裡的「【待統一】」：抄作業的行還沒有譯文時寫上，每個空著的譯文列都寫 ----------
   {
     const f = await mk('weekcopy.xlsx', [
@@ -2015,6 +2109,72 @@ const log = (...a) => console.log('·', ...a);
     const out = await exportTo('weekcopy_out.xlsx');
     assert.ok(![...out.values()].some((c) => c.some((v) => String(v || '').includes('待統一'))), '正常導出的表格裡不能有「待統一」');
     log('週報待統一', '抄作業空行每個譯文列都寫；解鎖自己翻的照實導出；稿件和交稿表格不受影響');
+    // ---- 校對、回看階段的進度按「看過」算：光標進過就算；抄作業的行不算在內 ----
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await S(() => { for (const r of BC.app.S.rows) { r.seen = false; BC.grid.refreshRow(r); } BC.app.updateBar(); });
+    const ticks = () => page.$$eval('#grid .row', (els) => els.map((e) => e.querySelectorAll('.p-done').length));
+    assert.match(await page.textContent('#progress'), /^已看 0 \/ 2（0%）/, '一打開不能就是 100%');
+    assert.deepEqual(await ticks(), [0, 0, 0, 0], '校對階段：格子裡有內容不等於打勾');
+    assert.equal(await page.isVisible('#btn-next-unseen'), true);
+    {
+      // 還有沒看過的行就導出：先問一句（點取消就不導出）
+      const asked = new Promise((resolve) => page.once('dialog', (d) => { const m = d.message(); d.dismiss().then(() => resolve(m)); }));
+      await page.click('#btn-export');
+      assert.match(await asked, /還有 2 行沒看過/);
+      await page.waitForTimeout(300);
+      assert.equal(await page.$$eval('#export-result', (e) => e.length), 0, '點了取消就不導出');
+    }
+    // 抄作業的行（index 0、1）進去再離開也不算看過
+    await S(() => BC.grid.focusRow(BC.app.S.rows[0], true));
+    await S(() => BC.grid.focusRow(BC.app.S.rows[1], true));
+    await rowLoc(2).locator('textarea').click();
+    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => !!r.seen)), [false, false, false, false], '抄作業的行離開了也不算；人還停在上面的那一行不算看過');
+    await page.keyboard.press('Enter');           // 離開第 3 行（index 2），到第 4 行
+    await page.waitForFunction(() => /^已看 1 \/ 2（50%）/.test(document.getElementById('progress').textContent));
+    assert.deepEqual([await S(() => BC.app.S.active.i), await ticks()], [3, [0, 0, 1, 0]], '離開的那一行打上勾');
+    await page.click('#btn-next-unseen');          // 點按鈕時離開了第 4 行，它也算看過了：沒有沒看的行了
+    await page.waitForSelector('.toast:has-text("所有行都看過了")');
+    await page.waitForFunction(() => /^已看 2 \/ 2（100%）/.test(document.getElementById('progress').textContent));
+    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => !!r.seen)), [false, false, true, true], '抄作業的行不算');
+    // 「未看」跳到下一個沒看過的行
+    await S(() => { const r = BC.app.S.rows[3]; r.seen = false; BC.grid.refreshRow(r); });
+    await rowLoc(2).locator('textarea').click();
+    await page.click('#btn-next-unseen');
+    assert.equal(await S(() => BC.app.S.active.i), 3);
+    // Alt+Enter 格內換行；Enter 到下一行
+    await rowLoc(2).locator('textarea').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Alt+Enter');
+    await page.keyboard.insertText('第二行');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await S(() => [BC.app.S.active.i, BC.app.S.rows[2].zh]), [3, '初翻稿\n第二行'], 'Alt+Enter 換行，Enter 到下一行');
+    // 「看過」跟著進度文件保存，重新讀出來還在
+    await page.keyboard.press('Control+s');
+    await waitSaved(/已保存/);
+    assert.deepEqual(await page.evaluate(async () => BC.disk.fromCsv(await (await BC.app.S.disk.handle.getFile()).text()).rows.map((r) => r.seen)), [false, false, true, true]);
+    // ---- 「看過」不算稿件的內容：比對用的指紋必須和 1.0 的算法一模一樣（瀏覽器裡存著 1.0 算出來的基準） ----
+    {
+      const sample = [{ r: 2, zh: '你好', note: '', lock: false, ref: '', seen: true }, { r: 3, zh: '', note: '備註\n兩行', lock: true, ref: '參考', seen: false }];
+      const v10 = (rows) => { let v = 2166136261; const mix = (s) => { for (let i = 0; i < s.length; i++) v = Math.imul(v ^ s.charCodeAt(i), 16777619) >>> 0; v = Math.imul(v ^ 0x1f, 16777619) >>> 0; };
+        for (const r of rows) { mix(String(r.r)); mix(String(r.zh)); mix(String(r.note)); mix(r.lock ? '1' : ''); mix(String(r.ref)); } return rows.length + ':' + v.toString(16); };
+      assert.equal(await S((rows) => BC.app.contentHash(rows), sample), v10(sample), '指紋要和 1.0 的算法一致，而且不看「看過」');
+      assert.equal(await S((rows) => BC.app.contentHash(rows), sample.map((r) => Object.assign({}, r, { seen: !r.seen }))), v10(sample));
+    }
+    // 另一台電腦上多看了幾行（文件裡記著看過、這邊沒有）：內容一樣，不能彈出詢問，兩邊的記錄合起來
+    // 只改這邊記的，不碰文件（文件裡第 3 行仍然記著看過）
+    await S(() => { const R = BC.app.S.rows; R[2].seen = false; BC.grid.refreshRow(R[2]); });
+    assert.deepEqual(await page.evaluate(async () => BC.disk.fromCsv(await (await BC.app.S.disk.handle.getFile()).text()).rows.map((r) => r.seen)), [false, false, true, true], '測試的前提：文件裡記著看過');
+    await S(() => BC.app.syncDisk());
+    assert.deepEqual([await S(() => BC.app.S.rows.map((r) => !!r.seen)), await page.$$eval('dialog[open]', (e) => e.length), await S(() => BC.app.S.disk.ready)], [[false, false, true, true], 0, true], '文件裡的「看過」合進來，不詢問');
+    // 這邊看了、還沒寫進文件：同樣不詢問，之後補寫進文件
+    await S(async () => { const txt = await (await BC.app.S.disk.handle.getFile()).text(); const w = await BC.app.S.disk.handle.createWritable(); await w.write(txt.replace(/"是"\r\n/g, '""\r\n')); await w.close(); });
+    assert.deepEqual(await page.evaluate(async () => BC.disk.fromCsv(await (await BC.app.S.disk.handle.getFile()).text()).rows.map((r) => r.seen)), [false, false, false, false], '測試的前提：文件裡的「看過」已經被抹掉');
+    await S(() => BC.app.syncDisk());
+    assert.deepEqual([await S(() => BC.app.S.rows.map((r) => !!r.seen)), await page.$$eval('dialog[open]', (e) => e.length)], [[false, false, true, true], 0]);
+    await page.keyboard.press('Control+s');
+    await waitSaved(/已保存/);
+    assert.deepEqual(await page.evaluate(async () => BC.disk.fromCsv(await (await BC.app.S.disk.handle.getFile()).text()).rows.map((r) => r.seen)), [false, false, true, true], '補寫進文件');
+    log('已看', '校對階段按看過算進度；未看跳轉；Alt+Enter 換行；記錄隨進度文件保存；不算內容、兩邊合併');
   }
   // ---------- 導出的文件交給下一個人再導入：文件名裡工具加的後綴要去掉，不然每過一手長一段 ----------
   {

@@ -158,7 +158,7 @@
       b.addEventListener('click', () => { ghost = value; for (const x of ghostChips.children) x.classList.toggle('on', x === b); });
       ghostChips.append(b);
     }
-    ghostBox.append(h('span', null, '還沒翻譯的格子'), ghostChips, h('small', null, '「顯示原文」只是把原文以灰色顯示在格子裡方便對照著改；改過或按 Ctrl+Enter 確認後才算譯文，沒動過的格子保存和導出時仍是空的。'));
+    ghostBox.append(h('span', null, '還沒翻譯的格子'), ghostChips, h('small', null, '「顯示原文」只是把原文以灰色顯示在格子裡方便對照著改；動手改過它就成為譯文（漢字和原文一樣的詞，刪掉重打即可）；沒動過的格子保存和導出時仍是空的。'));
     colorField.append(h('span', null, '我的顏色'), chips, info);
     stageField.append(h('span', null, '現在的階段'), stageChips);
     renderStages();
@@ -272,7 +272,9 @@
       let current = false;   // 正開著的就是這個文件（同一份稿件的另一個副本不算）
       try { current = !!(openHandle && who && (await openHandle.isSameEntry(it.handle))); } catch (e) { current = false; }
       if (current) listed = true;
-      const facts = [who && who.total ? '已譯 ' + who.done + ' / ' + who.total + ' 行' : '', '上次保存 ' + fmtTime(it.modified),
+      // 校對、回看階段的稿件按「看過」顯示進度（1.0 存的進度文件裡沒有這個數，仍顯示已譯）
+      const bySeen = who && (who.stage === 'proof' || who.stage === 'review') && Number.isInteger(who.seen);
+      const facts = [who && who.total ? (bySeen ? '已看 ' + who.seen : '已譯 ' + who.done) + ' / ' + who.total + ' 行' : '', '上次保存 ' + fmtTime(it.modified),
         it.twin ? '⚠ 這是上面某份稿件的副本' : '', who ? '' : '⚠ 讀不出來：可能正被別的程序開著，或不是本工具保存的文件'].filter(Boolean).join('　');
       box.append(h('div', { class: 'item' + (current ? ' cur' : '') },
         h('div', null, h('b', null, it.name), who ? A.stageBadge(who.stage) : null, h('div', { class: 'muted' }, facts)),
@@ -554,24 +556,25 @@
   function help() {
     const li = (...t) => h('li', null, t);
     const KEYS = [
-      ['Tab／Shift+Tab', '下一行／上一行（Alt+↓／Alt+↑ 也可以）'],
-      ['Enter', '格內換行'],
-      ['Ctrl+Enter', '確認並到下一行（灰色的原文在這時才成為譯文）；加 Shift 是到上一行'],
+      ['Enter／Shift+Enter', '下一行／上一行（和 Excel 一樣；Tab／Shift+Tab、Alt+↓／Alt+↑ 也可以）'],
+      ['Alt+Enter', '格內換行'],
       ['Ctrl+Shift+L', '在光標處列出這一格的術語，↑↓ 選擇，Enter 或 Tab 插入，Esc 關閉'],
       ['Ctrl+1～6', '套用右側第幾個相似句'],
-      ['Ctrl+Insert', '把原文複製到譯文（右側也有同名按鈕）'],
+      ['Ctrl+Insert', '直接採用原文（右側也有同名按鈕）'],
       ['Ctrl+L', '鎖定或解鎖這一行'],
       ['Ctrl+F／Ctrl+H', '查找和替換：Enter 下一處，Shift+Enter 上一處，Esc 收起並把光標放到找到的地方'],
       ['Ctrl+G', '跳到指定的行'],
       ['Ctrl+S', '立即保存'],
       ['Ctrl+Z', '撤銷這一格裡的修改（一鍵修正、套用相似句也能撤銷；「全部替換」不能，要用「退回較早的版本」）'],
       ['連打兩個半角空格', '自動換成一個全角空格'],
+      ['Ctrl+Enter', '在灰色原文的格子裡：直接採用原文，並到下一行（加 Shift 是到上一行）。其他格子裡只是到下一行'],
     ];
     dialog('使用說明', h('div', { class: 'help' },
       h('h4', null, '三步'),
       h('ul', null,
         li('導入：點左上角的稿件名（或首頁）導入負責人派發的 Excel，選自己負責的顏色和現在的階段。'),
         li('翻譯：在右邊一列填譯文，隨時可以關掉，下次打開會回到上次的位置。'),
+        li('校對、回看：每一行看完按 Enter 到下一行，離開的那一行中間會打上勾，上方顯示「已看 多少 / 共多少行」；「跳到」裡的「↓未看」可以找到還沒看的行。'),
         li('交稿：點上方的「導出」，瀏覽器會下載一份新的 Excel，把它交給負責人。')),
       h('p', null, '有兩台電腦、想換著翻：', h('button', { type: 'button', class: 'link', id: 'btn-help-sync', onclick: () => syncGuide() }, '換電腦接著翻'), '。'),
       h('h4', null, '快捷鍵'),

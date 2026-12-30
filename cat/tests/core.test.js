@@ -210,12 +210,12 @@ require('../js/disk.js');
 const { disk } = globalThis.BC;
 
 test('disk: 稿件 CSV 存取後內容完全一致（換行、引號、逗號、全角空格、備註、鎖定、留檔）', () => {
-  const blank = { file: '', tag: '', dup: '', zh: '', note: '', zh0: '', v3: '', v2: '', v1: '', lock: false, note0: '', ref: '', color: '' };
+  const blank = { file: '', tag: '', dup: '', zh: '', note: '', zh0: '', v3: '', v2: '', v1: '', lock: false, note0: '', ref: '', color: '', seen: false };
   const data = {
     rev: 7, savedAt: 123, project: { id: 'p1', name: '測試・紅色', stage: 'proof', tags: ['alpha'], cols: { ja: 4, zh: 5 } },
     rows: [
       Object.assign({}, blank, { r: 2, file: '星巡記ＥＸ_灯村', tag: '【標題】', ja: '約束の前に' }),
-      Object.assign({}, blank, { r: 3, file: 'a,b', tag: '柚葉', dup: '本篇：「我要"告白"。」', ja: '「あ\n\u3000い」', zh: '「啊，\n\u3000咿」  ', note: '這句存疑\n"再看"', zh0: '「啊\n\u3000咿」', v1: '初翻', v2: '校對', v3: '回看', lock: true, ref: '參考\n譯文', color: '墨藍' }),
+      Object.assign({}, blank, { r: 3, file: 'a,b', tag: '柚葉', dup: '本篇：「我要"告白"。」', ja: '「あ\n\u3000い」', zh: '「啊，\n\u3000咿」  ', note: '這句存疑\n"再看"', zh0: '「啊\n\u3000咿」', v1: '初翻', v2: '校對', v3: '回看', lock: true, ref: '參考\n譯文', color: '墨藍', seen: true }),
       Object.assign({}, blank, { r: 15277, dup: '=F2', ja: '\u3000\n\u3000', zh: '-開頭是減號' }),
     ],
   };
@@ -522,4 +522,17 @@ test('dicts.tableName: 去掉文件名結尾由本工具導出時加的後綴', 
   assert.equal(tableName('_初翻_1230-0442.xlsx', ''), '_初翻_1230-0442', '去完什麼都不剩時保留原名');
   assert.equal(tableName('稿子_初翻_20261230.xlsx', '紅色'), '稿子_初翻_20261230', '不是這個形式的不動');
   assert.equal(tableName('稿子_紅色_初翻_週報_2026-12-30.xlsx', '紅色'), '稿子_紅色_初翻_週報_2026-12-30');
+});
+
+test('checker: 不用翻的原文（光標經過就算譯文）和成對的省略號、破折號', () => {
+  const { passThrough, checkFormat } = globalThis.BC.checker;
+  for (const ok of ['「……！」', '……', '…………', '（——）', '？！', '～♪', '【女主名】？', '「【女主姓】【女主名】……」', '「……」\n\u3000（……）', '——']) assert.equal(passThrough(ok), true, ok);
+  for (const no of ['', '\u3000', '…', '………', '—', '———', '――', '「…あ」', '「はい」', '。', '、', '『』', '!', '?', '~', '【女主】', '【女主名', '「……」a', '... ']) assert.equal(passThrough(no), false, JSON.stringify(no));
+  const odd = (zh) => checkFormat('あ', zh, {}).filter((x) => /成對/.test(x));
+  assert.deepEqual(odd('好……吧——嗯'), []);
+  assert.deepEqual(odd('好…吧'), ['省略號要成對出現（……）：有 1 處是奇數個']);
+  assert.deepEqual(odd('好………吧…'), ['省略號要成對出現（……）：有 2 處是奇數個']);
+  assert.deepEqual(odd('好—吧……'), ['破折號要成對出現（——）：有 1 處是奇數個']);
+  assert.deepEqual(odd('好―吧'), [], '日文破折號不歸這一條管（錯詞庫另外會標）');
+  assert.deepEqual(odd('…—'), ['省略號要成對出現（……）：有 1 處是奇數個', '破折號要成對出現（——）：有 1 處是奇數個']);
 });

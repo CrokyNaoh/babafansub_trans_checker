@@ -219,6 +219,7 @@
   }
 
   /** 原文和譯文中間的狀態列：完成或鎖定、備註、各種提示 */
+  const bySeen = () => stage() === 'proof' || stage() === 'review';
   function paintStatus(row) {
     if (!row.midEl) return;
     const st = status(row);
@@ -233,7 +234,8 @@
     const slot = (node) => node || h('span', { class: 'ic' });
     el.append(
       slot(st.lock ? h('button', { class: 'ic p-lock', dataset: { act: 'lock' }, title: '已鎖定，點擊解鎖（Ctrl+L）', 'aria-label': '已鎖定，點擊解鎖' }, BC.ui.icon('lock'))
-        : st.done ? h('span', { class: 'ic p-done', title: '已翻譯' }, BC.ui.icon('check')) : null),
+        // 勾的意思：初翻（和統一）是「已翻譯」；校對、回看階段每一格本來就有內容，勾表示「看過」，和進度欄的算法一致
+        : (bySeen() ? row.seen : st.done) ? h('span', { class: 'ic p-done', title: bySeen() ? '看過了' : '已翻譯' }, BC.ui.icon('check')) : null),
       slot(st.mark ? h('span', { class: 'ic p-mark', title: BC.dicts.MARK_TITLE[st.mark] }, BC.ui.icon(st.mark === 'copy' ? 'copy' : 'paste')) : null),
       slot(st.note ? h('span', { class: 'ic p-note', title: BC.dicts.rowMark(row).rest }, BC.ui.icon('note')) : null),
       // 檢查出的問題收成一個三角感歎號：紅＝錯誤，藍＝提醒（術語沒照用、相同原文譯文不一致）；
@@ -339,14 +341,18 @@
   function beginGhost(row) {
     if (row.ghosting || !row.ta || !ghostable(row)) return;
     row.ghosting = true;
-    row.ghostSession = true;    // 這次進入時是空格：離開之前，內容只要又變回和原文一模一樣，就仍然算空的
+    row.ghostSession = true;    // 這次進入時是空格：離開之前，內容只要又變回和原文一模一樣，就仍然算空的（除非手動改過，見 onInput）
     row.confirmed = false;
+    row.touched = false;
+    row.restored = false;
     row.ta.value = row.ja;
   }
   /** 離開這一格：沒有改動就恢復成空格 */
   function endGhost(row) {
     row.ghostSession = false;
     row.confirmed = false;
+    row.touched = false;
+    row.restored = false;
     if (!row.ghosting) return;
     row.ghosting = false;
     if (row.ta) row.ta.value = row.zh;
@@ -433,7 +439,20 @@
     // 輸入法取消組字），就仍然算空的，不會被保存成譯文
     // 只管「這次進入時是空格」的這一趟：已經存過譯文、離開過的格子，之後改成和原文一樣就是譯文（只有標點的台詞常常如此），不能丟。
     // 「顯示原文」關著時沒有灰色原文這回事，打出和原文一樣的字就是譯文
-    const stillGhost = !!S.proj.ghost && row.ghostSession && !row.confirmed && !row.explicit && ta.value === row.ja;
+    // 例外：這一趟裡手動改出過和原文不同的內容，之後再改回一樣，就是譯文（用戶 2026-12-30）。
+    // 中日文漢字完全一樣的詞也要求譯者刪掉日文的字重打，重打出來的自然和原文一模一樣，不能因此不算。
+    // 用 Ctrl+Z 撤銷回原文的是反悔，仍然算沒動過；輸入法打了拼音又取消的，從頭到尾沒出現過別的內容，也不算
+    const history = !!ev && String(ev.inputType || '').startsWith('history');
+    // 真的打進了字（或貼進了東西）：選中原文直接打出一樣的字時，內容從頭到尾沒有變過，光看內容看不出動過手
+    const kind = String((ev && ev.inputType) || '');
+    const typed = !history && kind.startsWith('insert') && (kind === 'insertFromPaste' || (typeof ev.data === 'string' && ev.data !== ''));
+    if (row.ghostSession) {
+      if (ta.value !== row.ja || typed) row.touched = true;
+      // 已經手動改回成和原文一樣了（這時它已經是譯文）：之後再打字又撤銷，撤回到的是這份譯文，不是最初沒動過的灰色原文，不能作廢
+      if (!history && row.touched && ta.value === row.ja) row.restored = true;
+      if (history && ta.value === row.ja && !row.restored) row.touched = false;
+    }
+    const stillGhost = !!S.proj.ghost && row.ghostSession && !row.confirmed && !row.explicit && !row.touched && ta.value === row.ja;
     // 明確寫入的內容和原文一模一樣（確認、複製原文）才算「確認過」；插入術語這類寫入不算，之後撤銷回原文時仍然是空格
     if (row.explicit && ta.value === row.ja) row.confirmed = true;   // 明確確認過：之後和原文相同就是譯文
     const was = row.zh;
@@ -449,13 +468,17 @@
       for (const o of dupOthers(row)) if (o.rendered) paintStatus(o);
       S.onEdit(row);
     }
-    if (S.active === row) BC.panel.render(row);
+    // 離開格子時補做的處理（見 focusout）：右側面板晚一步再重畫。焦點可能正要落到面板裡的備註框上，
+    // 這時把面板整個換掉，備註框就點不進去了，打的字也沒了
+    if (row.latePanel) setTimeout(() => { if (S.active === row) BC.panel.render(row); }, 0);
+    else if (S.active === row) BC.panel.render(row);
   }
 
   function toggleLock(row) {
     renderRow(row);
     endGhost(row);
     row.lock = !row.lock;
+    if (!row.lock && row.focused) beginGhost(row);   // 光標還在這一格裡：解鎖後照常顯示灰色原文
     refreshRow(row);
     S.onEdit(row);
     if (S.onLock) S.onLock();   // 篩選裡的「已鎖定」要跟著有沒有鎖定的行出現或消失
@@ -554,8 +577,21 @@
     }
     const go = (dir) => { ev.preventDefault(); const r = visibleFrom(row, dir); if (r) { focusRow(r, true); easeInto(r, dir); } };
     if (pressed === 'Tab' && !ctrlKey && !altKey) return go(shiftKey ? -1 : 1);
-    if (pressed === 'Enter' && ctrlKey) {
-      // 確認：灰色原文在這一刻才成為譯文（用於譯文本來就和原文相同的行）
+    // 和 Excel 一樣（大部分使用者是從 Excel 轉過來的；用戶 2026-12-30 定）：Enter 到下一行，Shift+Enter 到上一行，Alt+Enter 格內換行。
+    // Enter 不把灰色原文當成譯文：它是最容易隨手按到的鍵，沒動過的格子離開後仍然是空的（和 Tab 一樣）
+    if (pressed === 'Enter' && !ctrlKey && !ev.metaKey) {
+      if (ev.isComposing || ev.keyCode === 229) return;   // 輸入法選字時的 Enter 是選定候選字
+      if (altKey) {
+        ev.preventDefault();
+        if (!row.lock && document.activeElement === row.ta) document.execCommand('insertText', false, '\n');   // 用這個方式插入，Ctrl+Z 能撤銷
+        return;
+      }
+      return go(shiftKey ? -1 : 1);
+    }
+    if (pressed === 'Enter' && ctrlKey && !altKey) {
+      if (ev.isComposing || ev.keyCode === 229) return;   // 輸入法選字中：不處理
+      // 原文不用改、直接採用：灰色原文在這一刻才成為譯文（用於譯文本來就和原文相同的行）。
+      // 界面上不再把它當成要學的「確認」來講，右側面板有同樣作用的按鈕；這個鍵留給習慣 Trados 的人
       if (row.ghosting) { row.explicit = true; row.ta.dispatchEvent(new Event('input', { bubbles: true })); row.explicit = false; }
       return go(shiftKey ? -1 : 1);
     }
@@ -869,7 +905,7 @@
     const keepCaret = (ev) => { const r = rowOf(ev); if (r && r.ta) r.caret = [r.ta.selectionStart, r.ta.selectionEnd]; };
     gridEl.addEventListener('input', (ev) => { const r = rowOf(ev); if (r) { onInput(r, ev); keepCaret(ev); } });
     // 選字結束（選定或取消）：Chrome 在這之後不會再有輸入事件，所以在這裡補上完整的處理
-    gridEl.addEventListener('compositionend', (ev) => { const r = rowOf(ev); if (r && r.composing) { onInput(r, { inputType: 'insertCompositionText', isComposing: false }); keepCaret(ev); } });
+    gridEl.addEventListener('compositionend', (ev) => { const r = rowOf(ev); if (r && r.composing) { onInput(r, { inputType: 'insertCompositionText', isComposing: false, data: ev.data }); keepCaret(ev); } });
     // 鼠標按下的瞬間就把灰色原文放進輸入框，光標才會落在點擊的位置。
     // 只在光標還不在這一格時做：已經在這一格裡（例如剛把內容刪光）再點一下，不會有「進入格子」的重畫，
     // 這時放進原文，畫面上看不見，接著打的字會和整句原文一起存下
@@ -917,9 +953,14 @@
       // 選字還沒結束就離開了這一格：先把輸入框裡的內容按正常的輸入處理掉，再走下面的離開流程
       if (r.composing) onInput(r, { inputType: 'insertCompositionText', isComposing: false });
       BC.pick.close();
+      // 只由引號、括號、問號歎號、成對的省略號和破折號之類組成的原文不用翻：光標經過（進來再離開）就把它當成譯文，不用另外去點「直接採用」
+      if (r.ghosting && !r.lock && ck.passThrough(r.ja) && r.ta.value === r.ja) { r.explicit = true; r.latePanel = true; try { onInput(r, { inputType: 'insertText' }); } finally { r.explicit = false; r.latePanel = false; } }
       r.focused = false;
       endGhost(r);
       paintZh(r);
+      // 校對、回看階段：格子一開始就填著上一稿，「有沒有內容」看不出做到哪了，所以另外記「看過」。
+      // 在這一格裡待過、然後離開（按 Enter、Tab 或點到別處）就算看過，中間列打上勾——人還停在上面的那一行不算
+      if (!r.seen && (stage() === 'proof' || stage() === 'review') && !status(r).skip) { r.seen = true; S.onEdit(r); paintStatus(r); }
       if (r.focusValue !== undefined && r.focusValue !== r.zh) { S.onCommit(r, r.focusValue); r.focusValue = r.zh; }
     });
     gridEl.addEventListener('keydown', (ev) => { const r = rowOf(ev); if (r) onKeyDown(ev, r); });
@@ -990,13 +1031,13 @@
   }
 
   function stats() {
-    let done = 0, issue = 0, skip = 0, errs = 0;
+    let done = 0, issue = 0, skip = 0, errs = 0, seen = 0;
     // 各種原因各有多少行（狀態篩選的下拉裡顯示）
     const by = { errAll: 0, errWord: 0, errKana: 0, errFmt: 0, errCode: 0, infoAll: 0, miss: 0, dup: 0 };
     for (const row of S.rows) {
       const st = status(row);
       if (st.skip) skip++;
-      else if (st.done) done++;
+      else { if (st.done) done++; if (row.seen) seen++; }
       const red = st.err || st.fmt || st.code, blue = st.miss || st.dup;
       if (red || blue) issue++;
       if (red) { errs++; by.errAll++; }   // 紅色的錯誤（錯詞、殘留假名、格式、控制碼），不含藍色的提醒
@@ -1008,7 +1049,7 @@
       if (st.miss) by.miss++;
       if (st.dup) by.dup++;
     }
-    return { total: S.rows.length - skip, done, issue, skip, errs, by };
+    return { total: S.rows.length - skip, done, seen, issue, skip, errs, by };
   }
 
   BC.grid = { tagPill, init, mount, applyFilter, recheckAll, repaintGhost, repaintFind, showRow, stats, status, dupOthers, sameZh, setZh, insertAtCaret, replaceRange, toggleLock, setNote, focusRow, renderRow, refreshRow };

@@ -32,11 +32,11 @@
   let backupFailed = false;   // 最近一次寫瀏覽器備份失敗：此時備份比界面上的內容舊
 
   // 一行要保存的內容：zh 目前的譯文；zh0 導入時的譯文（校對、回看時用來比對差異）；v1 初翻留檔、v2 校對留檔（導入時的內容）；note 備註；lock 鎖定
-  const plain = (row) => ({ r: row.r, ja: row.ja, zh: row.zh, zh0: row.zh0, v1: row.v1, v2: row.v2, v3: row.v3, note: row.note, note0: row.note0, lock: !!row.lock, tag: row.tag, dup: row.dup, file: row.file, ref: row.ref, color: row.color });
+  const plain = (row) => ({ r: row.r, ja: row.ja, zh: row.zh, zh0: row.zh0, v1: row.v1, v2: row.v2, v3: row.v3, note: row.note, note0: row.note0, lock: !!row.lock, tag: row.tag, dup: row.dup, file: row.file, ref: row.ref, color: row.color, seen: !!row.seen });
   const record = (pid) => (row) => Object.assign({ pid, i: row.i }, plain(row));
   const str = (v) => (v == null ? '' : String(v));
   // 每一行都記著自己屬於哪份稿件，保存時據此核對，不會寫進別的稿件
-  const runtime = (pid) => (r, i) => ({ pid, i, r: r.r, ja: str(r.ja), zh: str(r.zh), zh0: str(r.zh0), v1: str(r.v1), v2: str(r.v2), v3: str(r.v3), note: str(r.note), note0: str(r.note0), lock: !!r.lock, tag: str(r.tag), dup: str(r.dup), file: str(r.file), ref: str(r.ref), color: str(r.color) });
+  const runtime = (pid) => (r, i) => ({ pid, i, r: r.r, ja: str(r.ja), zh: str(r.zh), zh0: str(r.zh0), v1: str(r.v1), v2: str(r.v2), v3: str(r.v3), note: str(r.note), note0: str(r.note0), lock: !!r.lock, tag: str(r.tag), dup: str(r.dup), file: str(r.file), ref: str(r.ref), color: str(r.color), seen: !!r.seen });
 
   /** 加載、同步期間鎖住表格（鼠標和鍵盤都不能操作），避免在數據替換的瞬間打字 */
   function lockUi(on) {
@@ -71,6 +71,9 @@
       for (let i = 0; i < s.length; i++) v = Math.imul(v ^ s.charCodeAt(i), 16777619) >>> 0;
       v = Math.imul(v ^ 0x1f, 16777619) >>> 0;
     };
+    // 「看過」（校對、回看的進度記錄）不算進去：它不是稿件的內容。算進去的話，兩邊只是各自多看了幾行，
+    // 就會被當成「兩邊都改過」而彈出詢問，使用者選錯一邊會把另一邊真正的修改蓋掉。它另外按「兩邊合起來」處理（見 syncDisk）。
+    // 這個算法必須和 1.0 完全一樣：瀏覽器裡存著 1.0 算出來的比對基準
     for (const r of rows) { mix(String(r.r)); mix(str(r.zh)); mix(str(r.note)); mix(r.lock ? '1' : ''); mix(str(r.ref)); }
     return rows.length + ':' + v.toString(16);
   }
@@ -264,6 +267,7 @@
         const note = snap.note ? str(snap.note[i]) : row.note;   // 舊的還原點沒有記備註、鎖定，這兩項保持不變
         const lock = snap.lock ? !!snap.lock[i] : !!row.lock;
         if (zh === row.zh && note === row.note && lock === !!row.lock) return;
+        if (zh !== row.zh) row.seen = false;   // 譯文退回了別的內容：這一行等於沒看過，不能還打著勾
         row.zh = zh;
         row.note = note;
         row.lock = lock;
@@ -290,6 +294,8 @@
     const rows = data.rows.map((r, i) => {
       const merged = Object.assign({}, r);
       for (const f of keep) merged[f] = S.rows[i][f];
+      // 「看過」：文件裡記著看過的算看過；這台電腦上看過的，只有譯文沒被換掉的行才繼續算——別處改過的譯文，這邊其實還沒看過
+      merged.seen = (has.has('seen') && !!r.seen) || (!!S.rows[i].seen && str(r.zh) === S.rows[i].zh);
       return runtime(proj.id)(merged, i);
     });
     await store.replaceRows(Object.assign({}, proj, { rev }), rows.map(record(proj.id)));
@@ -375,8 +381,17 @@
       }
       const fileHash = contentHash(data.rows), localHash = contentHash(S.rows);
       if (fileHash === localHash) {
+        // 內容一樣；「看過」的記錄可能不一樣（另一台電腦上多看了幾行，或這邊看了還沒寫進文件）：兩邊合起來，誰看過都算看過
+        let gained = false, behind = false;
+        S.rows.forEach((row, i) => {
+          const inFile = !!data.rows[i].seen;
+          if (inFile && !row.seen) { row.seen = true; dirty.add(row); BC.grid.refreshRow(row); gained = true; }
+          else if (row.seen && !inFile) behind = true;
+        });
         d.ready = true; d.rev = proj.rev || 0; d.time = data.savedAt || Date.now();
         await putFileState(proj.id, fileHash, d.time);
+        if (gained) { await flush(); updateBar(); }
+        if (gained || behind) scheduleDisk();   // 文件裡的記錄不全：照常的節奏補寫一次
         return;
       }
       const base = (await store.get('kv', 'fileState:' + proj.id)) || {};
@@ -1009,6 +1024,7 @@
     const show = { affected: !!S.affected, locked: S.rows.some((r) => r.lock), proofChanged: stage !== 'first', reviewChanged: stage === 'review' || stage === 'unify', unifyChanged: stage === 'unify' };
     for (const name in show) document.querySelector('#filter option[value=' + name + ']').hidden = !show[name];
     document.getElementById('btn-weekly').hidden = stage === 'unify';   // 統一階段沒有週報
+    document.getElementById('btn-next-unseen').hidden = !(stage === 'proof' || stage === 'review');   // 「未看」只在校對、回看階段有
     // 抄作業、貼答案的行不做成篩選（一大段裡會夾著沒標的行，篩出來讀不通），改成「跳到下一處」
     for (const kind of ['copy', 'paste']) document.getElementById('btn-next-' + kind).hidden = !S.rows.some((r) => BC.dicts.rowMark(r).kind === kind);
     document.querySelector('#filter option[value=affected]').textContent = '術語有變動' + (S.affected ? '（' + S.affected.size + '）' : '');
@@ -1118,6 +1134,19 @@
     toast(hiddenTodo ? '目前篩選出來的行裡沒有未翻譯的了（篩選之外還有 ' + hiddenTodo + ' 行）' : '沒有未翻譯的行了');
   }
 
+  /** 校對、回看階段：跳到下一個還沒看過的行（在一格裡待過再離開才算看過）。和「未翻譯」一樣只在看得見的行裡找 */
+  function jumpUnseen() {
+    const R = S.rows, n = R.length, from = S.active ? S.active.i : -1;
+    let hidden = 0;
+    for (let k = 1; k <= n; k++) {
+      const row = R[(from + k) % n];
+      if (row.seen || BC.grid.status(row).skip) continue;
+      if (row.el.hidden) { hidden++; continue; }
+      jumpTo(row.i); return;
+    }
+    toast(hidden ? '目前篩選出來的行都看過了（篩選之外還有 ' + hidden + ' 行沒看）' : '所有行都看過了');
+  }
+
   /** 跳到某一行；如果它被目前的篩選或搜索隱藏了，先清掉篩選 */
   function jumpTo(i) {
     const row = S.rows[i];
@@ -1175,12 +1204,15 @@
   function updateBar() {
     if (!S.proj) return;
     const st = BC.grid.stats();
-    const pct = st.total ? Math.floor((st.done / st.total) * 100) : 0;
+    // 校對、回看階段的格子一開始就填著上一稿，按「有沒有內容」算一打開就是 100%：這兩個階段改按「看過」算
+    const bySeen = S.proj.stage === 'proof' || S.proj.stage === 'review';
+    const got = bySeen ? st.seen : st.done;
+    const pct = st.total ? Math.floor((got / st.total) * 100) : 0;
     // 「有提示 N」可以點：點一下只看這些行，再點一下恢復
     const issueBtn = h('button', { type: 'button', class: 'link' + (S.filter === 'issue' ? ' on' : ''), id: 'btn-issues', title: S.filter === 'issue' ? '正在只看有提示的行，再點一下恢復' : '只看有提示的行',
       onclick: () => { S.filter = S.filter === 'issue' ? 'all' : 'issue'; document.getElementById('filter').value = S.filter; applyFilter(); updateBar(); } }, '有提示 ' + st.issue);
-    document.getElementById('progress').replaceChildren('已譯 ' + st.done + ' / ' + st.total + '（' + pct + '%）　', issueBtn, st.skip ? '　抄作業行 ' + st.skip + '（回看時處理）' : '');
-    document.getElementById('meter-fill').style.width = (st.total ? (st.done / st.total) * 100 : 0) + '%';
+    document.getElementById('progress').replaceChildren((bySeen ? '已看 ' : '已譯 ') + got + ' / ' + st.total + '（' + pct + '%）　', issueBtn, st.skip ? '　抄作業行 ' + st.skip + '（回看時處理）' : '');
+    document.getElementById('meter-fill').style.width = (st.total ? (got / st.total) * 100 : 0) + '%';
     // 狀態篩選的下拉裡，按原因分開的各項帶上行數；一行都沒有的不列出來（正選著的那一項除外）
     for (const opt of document.querySelectorAll('#filter option[data-name]')) {
       const n = st.by[opt.value] || 0;
@@ -1561,8 +1593,10 @@
     on('btn-export', async () => {
       if (BC.config.features.memory) { D.exportMenu(); return; }
       // 還沒做完就導出：先問一句。只在有未翻譯的行或紅色的錯誤時才問
+      // 校對、回看階段另外看有沒有還沒看過的行
       const st = BC.grid.stats(), todo = st.total - st.done;
-      if ((todo || st.errs) && !confirm('這份稿件' + [todo ? '還有 ' + todo + ' 行沒有翻譯' : '', st.errs ? '有 ' + st.errs + ' 行帶紅色的錯誤' : ''].filter(Boolean).join('，') + '。\n仍然要導出嗎？（進度欄「跳到」裡的「↓未翻譯」可以跳到沒翻的行）')) return;
+      const unseen = S.proj.stage === 'proof' || S.proj.stage === 'review' ? st.total - st.seen : 0;
+      if ((todo || unseen || st.errs) && !confirm('這份稿件' + [todo ? '還有 ' + todo + ' 行沒有翻譯' : '', unseen ? '還有 ' + unseen + ' 行沒看過' : '', st.errs ? '有 ' + st.errs + ' 行帶紅色的錯誤' : ''].filter(Boolean).join('，') + '。\n仍然要導出嗎？' + (todo || unseen ? '（進度欄「跳到」裡的' : '') + [todo ? '「↓未翻譯」' : '', unseen ? '「↓未看」' : ''].join('') + (todo || unseen ? '可以跳到這些行）' : ''))) return;
       const done = BC.ui.busy('正在導出…');
       try { await exportXlsx(); } finally { done(); }
     });
@@ -1581,6 +1615,7 @@
     bindGoto();
     on('btn-empty-clear', clearFilters);
     on('btn-next-todo', () => { if (S.proj) jumpTodo(); });
+    on('btn-next-unseen', () => { if (S.proj) jumpUnseen(); });
     on('btn-next-copy', () => { if (S.proj) jumpMark('copy'); });
     on('btn-next-paste', () => { if (S.proj) jumpMark('paste'); });
     // Ctrl+S：和 Trados 一樣可以隨時手動保存；Ctrl+F：搜索
@@ -1631,7 +1666,7 @@
 
   BC.app = {
     S, boot, openProject, openFromFile, openFromHandle, moveIntoWorkDir, listDrafts, ensureWorkDir, afterWorkDir, changeWorkDir, paintWelcome, lockProject, saveNow, saveAllRows, saveProject, reloadTm, refreshChecks, applyFilter, updateBar,
-    updateNow, updateFromWorkbook, remote, jumpTo, STAGE_NAME, checkRelease, exportWeekly,
+    updateNow, updateFromWorkbook, remote, jumpTo, STAGE_NAME, checkRelease, exportWeekly, contentHash, syncDisk,
     exportXlsx, exportTmx, accessDenied, stageBadge, restoreSnapshot, snapshot, countInZh, replaceInZh, mineAdd, mineUpdate, mineRemove,
   };
   document.addEventListener('DOMContentLoaded', guard(boot));

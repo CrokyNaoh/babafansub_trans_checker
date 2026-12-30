@@ -282,6 +282,24 @@
    * 格式提示（只提示，不自動改）。zh 為空時不檢查。
    * 前四項與表格「檢查」列的公式相同：行數、整格字數上限、前後引號、前後括號。
    */
+  // 省略號（…）和中文破折號（—）要成對用：連著的個數必須是偶數（……、——）
+  const PAIRED = [['…', '省略號'], ['—', '破折號']];
+  /** 文字裡連著出現奇數個的有幾處 */
+  const oddRuns = (text, ch) => (text.match(new RegExp(ch + '+', 'g')) || []).filter((run) => run.length % 2 === 1).length;
+
+  /**
+   * 這句原文是不是「不用翻、照用就行」的：整句只由下面這些組成（用戶 2026-12-30 定的清單）——
+   * 「」（）？！～♪、【女主名】【女主姓】、全角空格和換行，以及成對的省略號（……）、成對的中文破折號（——）。
+   * 破折號只認中文的 —（U+2014）：日文原文裡的 ―（U+2015）不算，那種格子譯者必須自己改成中文的。
+   * 省略號、破折號是奇數個的也不算。開著「空格顯示原文」時，光標經過這樣的格子，原文就直接成為譯文；
+   * 除此之外的原文一般都應該翻，仍然要動過才算譯文
+   */
+  function passThrough(ja) {
+    const rest = String(ja || '').replace(/【女主名】|【女主姓】/g, '');
+    if (String(ja || '').trim() === '' || !/^[「」（）？！～♪…—\u3000\n]*$/.test(rest)) return false;
+    return PAIRED.every(([ch]) => oddRuns(rest, ch) === 0);
+  }
+
   function checkFormat(ja, zh, opts) {
     const out = [];
     if (!zh) return out;
@@ -305,6 +323,7 @@
       if (zl.length > 1 && zl.some((l) => l === '') && !jl.some((l) => l === '')) out.push('出現原文沒有的空行');
     }
     if (zl.some((l) => /\S[ \u3000\t]+$/.test(l))) out.push('行尾有多餘空格');
+    for (const [ch, name] of PAIRED) { const n = oddRuns(zh, ch); if (n) out.push(name + '要成對出現（' + ch + ch + '）：有 ' + n + ' 處是奇數個'); }
     return out;
   }
 
@@ -324,5 +343,5 @@
     return segs;
   }
 
-  BC.checker = { compile, compileTerms, hints, checkZh, checkJa, termHits, checkFormat, checkCodes, measure, width, textWidth, segments, fixChoices, clean, scanMarkup, plain, sameKey, looseKey, markupMarks, codesOf };
+  BC.checker = { passThrough, compile, compileTerms, hints, checkZh, checkJa, termHits, checkFormat, checkCodes, measure, width, textWidth, segments, fixChoices, clean, scanMarkup, plain, sameKey, looseKey, markupMarks, codesOf };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

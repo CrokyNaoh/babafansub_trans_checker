@@ -149,8 +149,10 @@
       h('div', { class: 'p-meta' }, '原文：' + mj.maxLine + '字×' + mj.lines + '行'),
       h('div', { class: 'p-meta' + ((limit && m.total > limit) || (lineLimit && m.maxLine > lineLimit) ? ' over' : '') }, '譯文：' + m.maxLine + '字×' + m.lines + '行'),
       h('div', { class: 'p-actions' },
-        row.lock ? null : btn('mini', '複製原文到譯文', () => BC.grid.setZh(row, row.ja), 'Ctrl+Insert'),
-        btn('mini', row.lock ? '解鎖這一行' : '鎖定這一行', () => BC.grid.toggleLock(row), 'Ctrl+L')),
+        // 叫「直接採用原文」比「複製原文到譯文」好懂；不做強調——漢字一樣的詞也要求譯者刪掉重打，這個按鈕不是鼓勵用的（用戶 2026-12-30）
+        row.lock ? null : btn('mini', '直接採用原文', () => BC.grid.setZh(row, row.ja), 'Ctrl+Insert'),
+        // 前面帶鎖的圖標，和中間列裡鎖定的那個圖標對得上
+        btn('mini', [BC.ui.icon('lock'), row.lock ? '解鎖這一行' : '鎖定這一行'], () => BC.grid.toggleLock(row), 'Ctrl+L')),
       row.lock ? h('div', { class: 'lock-note' }, '已鎖定，解鎖後才能修改。') : null,
       versions(row),
       issueList(row),
