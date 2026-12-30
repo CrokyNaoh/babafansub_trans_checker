@@ -8,7 +8,7 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/transtool-py/img/favicon-16.png?v=20261212">
     <link rel="apple-touch-icon" sizes="180x180" href="/transtool-py/img/apple-touch-icon.png?v=20261212">
     <link rel="stylesheet" href="/transtool-py/css/style.css?v=20261111">
-    <link rel="stylesheet" href="/transtool-py/css/admin.css?v=20261229a">
+    <link rel="stylesheet" href="/transtool-py/css/admin.css?v=20261230a">
 </head>
 <body>
     <!-- 置顶 banner -->
@@ -25,6 +25,9 @@
                 <span class="stats-label">項目統計</span>
                 <span class="stats-text" id="statsText">載入中...</span>
             </div>
+
+            <!-- 本機翻譯工具的版本：確認發佈、最低可用版本 -->
+            <div class="stats tool-release" id="toolReleaseContainer" style="display: none;"></div>
 
             <!-- 控制按钮 -->
             <div class="admin-controls">
@@ -79,7 +82,8 @@
         </div>
         <div class="mt-foot">這裡只是查看和清理，不會改動統一術語表。把詞收進本地的術語表並上傳後，狀態會變成「已在統一表」，組員電腦上的登記也會自動去掉。</div>
     </dialog>
-    <script src="/transtool-py/js/projectlist.js?v=20261229a"></script>
+    <script src="/transtool-py/js/projectlist.js?v=20261230a"></script>
     <script src="/transtool-py/js/myterms.js?v=20261229a"></script>
+    <script src="/transtool-py/js/toolrelease.js?v=20261230a"></script>
 </body>
 </html>

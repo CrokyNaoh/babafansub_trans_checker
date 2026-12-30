@@ -33,6 +33,7 @@
   <button id="btn-projects" class="proj" title="切換或管理稿件"><span id="proj-name">霸霸組譯稿台</span><span id="stage-badge" class="badge" hidden></span><i class="caret"></i></button>
   <span class="only-proj tools">
     <button id="btn-export" class="tb" title="把譯文寫進一份新的 Excel（原文件不變）"><svg class="i"><use href="#i-export"/></svg>導出</button>
+    <button id="btn-weekly" class="tb" title="導出一份只有自己這部分的表格（file、標籤、原文、各階段的譯文），交週報用"><svg class="i"><use href="#i-export"/></svg>導出週報</button>
     <button id="btn-find" class="tb" title="查找和替換（Ctrl+F）"><svg class="i"><use href="#i-find"/></svg>查找替換</button>
     <button id="btn-dicts" class="tb"><svg class="i"><use href="#i-book"/></svg>詞庫</button>
     <button id="btn-tm" class="tb"><svg class="i"><use href="#i-db"/></svg>記憶庫</button>
@@ -46,18 +47,31 @@
       <option value="all">全部</option>
       <option value="todo">未翻譯</option>
       <option value="done">已翻譯</option>
-      <option value="issue">有提示</option>
-      <option value="dup">相同原文譯文不一致</option>
+      <option value="issue">有提示（錯誤和提醒）</option>
+      <optgroup label="錯誤（紅色）">
+        <option value="errAll" data-name="全部錯誤">全部錯誤</option>
+        <option value="errWord" data-name="錯詞">錯詞</option>
+        <option value="errKana" data-name="殘留假名">殘留假名</option>
+        <option value="errFmt" data-name="格式錯誤">格式錯誤</option>
+        <option value="errCode" data-name="控制碼個數不對">控制碼個數不對</option>
+      </optgroup>
+      <optgroup label="提醒（藍色）">
+        <option value="infoAll" data-name="全部提醒">全部提醒</option>
+        <option value="miss" data-name="術語沒照用">術語沒照用</option>
+        <option value="dup" data-name="相同原文譯文不一致">相同原文譯文不一致</option>
+      </optgroup>
       <option value="note">有備註</option>
       <option value="locked" hidden>已鎖定</option>
       <option value="proofChanged" hidden>校對改過的行</option>
       <option value="reviewChanged" hidden>回看改過的行</option>
+      <option value="unifyChanged" hidden>統一改過的行</option>
       <option value="affected" hidden>術語有變動</option>
     </select></span>
   </span>
   <button id="btn-theme" class="tb" title="切換外觀"><svg class="i"><use href="#i-theme"/></svg></button>
   <button id="btn-help" class="tb" title="使用說明和快捷鍵"><svg class="i"><use href="#i-help"/></svg></button>
 </header>
+<div id="release-bar" hidden></div>
 <div id="status" class="only-proj-block">
   <div id="meter"><div id="meter-fill"></div></div>
   <span id="progress"></span>

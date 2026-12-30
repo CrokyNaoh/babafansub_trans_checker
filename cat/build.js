@@ -22,20 +22,33 @@ function apiBase() {
   if (!/^https?:\/\/[^\s'"\\<>]+$/.test(url)) throw new Error(LOCAL + ' 裡的 apiBase 不是有效的地址（要以 http:// 或 https:// 開頭）');
   return url.replace(/\/*$/, '/');
 }
+// 工具的版本號寫在 version.json（入庫）：只有要發給組員的時候才加。打包日期用 UTC
+function release() {
+  let conf;
+  try { conf = JSON.parse(read('version.json')); } catch (e) { throw new Error('讀不了 version.json：' + e.message); }
+  const version = String((conf && conf.version) || ''), notes = String((conf && conf.notes) || '').replace(/\s+/g, ' ').trim();
+  if (!/^\d{1,4}\.\d{1,4}$/.test(version)) throw new Error('version.json 裡的 version 要寫成「1.0」這樣的兩段數字');
+  if (notes.length > 200) throw new Error('version.json 裡的 notes 太長（最多 200 字）');
+  return { version, notes, built: new Date().toISOString().slice(0, 10) };
+}
+const REL = release();
+const attr = (t) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const script = (n) => {
   const text = read('js/' + n + '.js');
   if (n !== 'config') return text;
-  if (text.split(MARK).length !== 2) throw new Error('js/config.js 裡應該正好有一處 ' + MARK);
-  return text.replace(MARK, apiBase());
+  for (const mark of [MARK, '__VERSION__', '__BUILT__']) if (text.split(mark).length !== 2) throw new Error('js/config.js 裡應該正好有一處 ' + mark);
+  return text.replace(MARK, apiBase()).replace('__VERSION__', REL.version).replace('__BUILT__', REL.built);
 };
 
 // 只打包程序、樣式和圖示。項目設置與詞庫都在運行時從派發的表格或指定的地址取得，不寫進這個文件。
 const html = read('index.html')
-  .replace('<!--ICON-->', () => '<link rel="icon" type="image/png" sizes="32x32" href="' + icon('favicon-32.png') + '">\n<link rel="icon" type="image/png" sizes="16x16" href="' + icon('favicon-16.png') + '">')
+  // 版本號另寫在頁面開頭的 meta 裡：雲後台靠它認出傳上來的是哪一版，不用執行頁面裡的程序
+  .replace('<!--ICON-->', () => '<meta name="babacat-version" content="' + REL.version + '|' + REL.built + '">\n<meta name="babacat-notes" content="' + attr(REL.notes) + '">\n<link rel="icon" type="image/png" sizes="32x32" href="' + icon('favicon-32.png') + '">\n<link rel="icon" type="image/png" sizes="16x16" href="' + icon('favicon-16.png') + '">')
   .replace('<!--CSS-->', () => '<style>\n' + read('css/app.css') + '</style>')
   .replace('<!--JS-->', () => SCRIPTS.map((n) => '<script>\n' + safeJs(script(n)) + '</script>').join('\n'));
 if (html.includes(MARK)) throw new Error('打包結果裡還留著 ' + MARK + '，雲後台的地址沒有填進去');
+if (html.includes('__VERSION__') || html.includes('__BUILT__')) throw new Error('打包結果裡還留著版本號的佔位值');
 for (const leak of ['termDict_', '"tags":["', 'builtin-']) if (html.includes(leak)) throw new Error('打包結果裡出現了不該內嵌的數據：' + leak);
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(root, 'dist', 'babacat.html'), html);
-console.log('dist/babacat.html', (html.length / 1024).toFixed(0) + ' KB');
+console.log('dist/babacat.html', (html.length / 1024).toFixed(0) + ' KB', '版本 ' + REL.version + '（' + REL.built + '）');

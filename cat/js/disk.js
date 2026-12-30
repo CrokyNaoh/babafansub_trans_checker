@@ -6,9 +6,9 @@
   // 表頭名稱 → 行的屬性。讀取時按表頭名稱對應，所以列的先後順序可以變，舊版少幾列也讀得進來。
   const COLS = [
     ['行號', 'r'], ['路線', 'file'], ['標籤', 'tag'], ['重複標記', 'dup'], ['原文', 'ja'], ['譯文', 'zh'], ['備註', 'note'],
-    ['導入時譯文', 'zh0'], ['校對留檔', 'v2'], ['初翻留檔', 'v1'], ['鎖定', 'lock'], ['導入時備註', 'note0'], ['參考譯文', 'ref'],
+    ['導入時譯文', 'zh0'], ['回看留檔', 'v3'], ['校對留檔', 'v2'], ['初翻留檔', 'v1'], ['鎖定', 'lock'], ['導入時備註', 'note0'], ['參考譯文', 'ref'], ['顏色', 'color'],
   ];
-  const TEXT = ['file', 'tag', 'dup', 'ja', 'zh', 'note', 'zh0', 'v2', 'v1', 'note0', 'ref'];
+  const TEXT = ['file', 'tag', 'dup', 'ja', 'zh', 'note', 'zh0', 'v3', 'v2', 'v1', 'note0', 'ref', 'color'];
   const META = 'BabaCAT:';
   const supported = typeof window !== 'undefined' && !!window.showSaveFilePicker && !!window.showOpenFilePicker;
   const cancelled = (e) => e && e.name === 'AbortError';
@@ -18,7 +18,7 @@
   /** 稿件 → CSV 文字。稿件設置放在表頭最後一格，其餘就是普通的表格。 */
   function toCsv(data) {
     // 已譯和總行數的算法和界面上的進度一致：標了「回看去抄作業」的行，在初翻和校對階段不算
-    const review = (data.project && data.project.stage) === 'review';
+    const review = ['review', 'unify'].includes(data.project && data.project.stage);
     const counted = data.rows.filter((r) => review || BC.dicts.rowMark(r).kind !== 'copy');
     const meta = META + JSON.stringify({ format: 3, rev: data.rev || 0, savedAt: data.savedAt, done: counted.filter((r) => r.zh).length, total: counted.length, project: data.project });
     const lines = [COLS.map((c) => c[0]).concat(meta).map(quote).join(',')];
@@ -133,7 +133,7 @@
     const head = (parseCsv(new TextDecoder('utf-8').decode(bytes))[0]) || [];
     const metaCell = head.find((c) => c.slice(0, META.length) === META);
     if (!metaCell) return null;
-    try { const meta = JSON.parse(metaCell.slice(META.length)); return meta && meta.project && meta.project.id ? { id: meta.project.id, name: meta.project.name, savedAt: meta.savedAt || 0, done: meta.done, total: meta.total } : null; }
+    try { const meta = JSON.parse(metaCell.slice(META.length)); return meta && meta.project && meta.project.id ? { id: meta.project.id, name: meta.project.name, savedAt: meta.savedAt || 0, done: meta.done, total: meta.total, stage: meta.project.stage || 'first' } : null; }
     catch (e) { return null; }
   }
 

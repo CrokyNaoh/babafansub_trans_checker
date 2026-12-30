@@ -356,3 +356,11 @@
 /* 項目卡片上的按鈕多了一個：放不下時整個按鈕換行，不要把字擠成一個字一行 */
 .project-actions { flex-wrap: wrap; }
 .project-actions .copy-link-btn, .project-actions .project-link { white-space: nowrap; }
+
+/* ===== 本機翻譯工具的版本 ===== */
+
+.stats.tool-release { flex-wrap: wrap; row-gap: 8px; }
+.stats.tool-release .tool-pending { color: #a4473c; font-weight: 600; }
+.stats.tool-release .admin-btn { padding: 4px 12px; font-size: 13px; }
+.stats.tool-release .tool-min { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.stats.tool-release .tool-min-input { width: 64px; padding: 3px 6px; border: 1px solid #bbb; border-radius: 3px; font: inherit; }

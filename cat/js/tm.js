@@ -1,7 +1,8 @@
 // 本機相似句：二元組倒排索引找候選，再用編輯距離算相似度。全部在瀏覽器記憶體裡，不經過服務器。
 (function (BC) {
   'use strict';
-  const norm = (s) => s.replace(/[\s\u3000「」『』（）()]/g, '');
+  // 比相似度之前的清理：控制碼去掉、注音標記只留本體（和「相同原文」的算法一致），再去掉空白和各種括號
+  const norm = (s) => (BC.checker ? BC.checker.plain(s) : s).replace(/[\s\u3000「」『』【】（）()]/g, '');
 
   function levenshtein(a, b) {
     if (a === b) return 0;

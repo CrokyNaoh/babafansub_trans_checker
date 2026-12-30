@@ -179,10 +179,13 @@ const { dicts } = globalThis.BC;
 
 test('dicts: 列辨識（表頭名稱優先；留檔與備註只按名稱認，不猜位置）', () => {
   const std = ['file', '顏色', '標籤', '重複標記', '日本語原文', '繁中翻譯', '校對留檔', '初翻留檔', '備註'];
-  assert.deepEqual(dicts.detectCols(std), { ja: 4, zh: 5, color: 1, tag: 2, dup: 3, file: 0, proof: 6, first: 7, note: 8, named: true });
+  assert.deepEqual(dicts.detectCols(std), { ja: 4, zh: 5, color: 1, tag: 2, dup: 3, file: 0, review: -1, proof: 6, first: 7, note: 8, named: true });
+  // 統一用的表格多一列「回看留檔」（G 列）：只按名稱認
+  const nine = ['file', '顏色', '標籤', '備註', '日本語原文', '繁中翻譯', '回看留檔', '校對留檔', '初翻留檔'];
+  assert.deepEqual(dicts.detectCols(nine), { ja: 4, zh: 5, color: 1, tag: 2, dup: -1, file: 0, review: 6, proof: 7, first: 8, note: 3, named: true });
   const old = ['file', '顏色', '標籤', '重複標記', '日本語原文', '繁中翻譯', '繁中字數', '檢查', '工具統一詞', '校對留檔', '初翻留檔'];
-  assert.deepEqual(dicts.detectCols(old), { ja: 4, zh: 5, color: 1, tag: 2, dup: -1, file: 0, proof: 9, first: 10, note: 3, named: true });   // 只有「重複標記」一列時，它就是備註列
-  assert.deepEqual(dicts.detectCols(['ja', 'zh-hk']), { ja: 0, zh: 1, color: -1, tag: -1, dup: -1, file: -1, proof: -1, first: -1, note: -1, named: true });
+  assert.deepEqual(dicts.detectCols(old), { ja: 4, zh: 5, color: 1, tag: 2, dup: -1, file: 0, review: -1, proof: 9, first: 10, note: 3, named: true });   // 只有「重複標記」一列時，它就是備註列
+  assert.deepEqual(dicts.detectCols(['ja', 'zh-hk']), { ja: 0, zh: 1, color: -1, tag: -1, dup: -1, file: -1, review: -1, proof: -1, first: -1, note: -1, named: true });
   const unnamed = dicts.detectCols(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']);
   assert.deepEqual([unnamed.named, unnamed.ja, unnamed.zh, unnamed.proof, unnamed.first, unnamed.note], [false, 4, 5, -1, -1, -1]);
 });
@@ -207,12 +210,12 @@ require('../js/disk.js');
 const { disk } = globalThis.BC;
 
 test('disk: 稿件 CSV 存取後內容完全一致（換行、引號、逗號、全角空格、備註、鎖定、留檔）', () => {
-  const blank = { file: '', tag: '', dup: '', zh: '', note: '', zh0: '', v2: '', v1: '', lock: false, note0: '', ref: '' };
+  const blank = { file: '', tag: '', dup: '', zh: '', note: '', zh0: '', v3: '', v2: '', v1: '', lock: false, note0: '', ref: '', color: '' };
   const data = {
     rev: 7, savedAt: 123, project: { id: 'p1', name: '測試・紅色', stage: 'proof', tags: ['alpha'], cols: { ja: 4, zh: 5 } },
     rows: [
       Object.assign({}, blank, { r: 2, file: '星巡記ＥＸ_灯村', tag: '【標題】', ja: '約束の前に' }),
-      Object.assign({}, blank, { r: 3, file: 'a,b', tag: '柚葉', dup: '本篇：「我要"告白"。」', ja: '「あ\n\u3000い」', zh: '「啊，\n\u3000咿」  ', note: '這句存疑\n"再看"', zh0: '「啊\n\u3000咿」', v1: '初翻', v2: '校對', lock: true, ref: '參考\n譯文' }),
+      Object.assign({}, blank, { r: 3, file: 'a,b', tag: '柚葉', dup: '本篇：「我要"告白"。」', ja: '「あ\n\u3000い」', zh: '「啊，\n\u3000咿」  ', note: '這句存疑\n"再看"', zh0: '「啊\n\u3000咿」', v1: '初翻', v2: '校對', v3: '回看', lock: true, ref: '參考\n譯文', color: '墨藍' }),
       Object.assign({}, blank, { r: 15277, dup: '=F2', ja: '\u3000\n\u3000', zh: '-開頭是減號' }),
     ],
   };
@@ -450,4 +453,43 @@ test('myterms: 翻譯和統一表相同但還等著提交的，不算「和統�
   const nl = M.add([], { ja: '灯\n村', zh: '燈\r\n村' })[0];
   assert.deepEqual([nl.ja, nl.zh], ['灯村', '燈村']);
   assert.equal(M.update([nl], nl.id, '汐\n見')[0].zh, '汐見');
+});
+
+test('checker: 控制碼和注音標記的識別；清理後的文字用來算字數和比對重複', () => {
+  const text = "#Color[23]　あ#Ruby[町はずれ,ハズレ]い[見習い番人'ガード]#Scale[1.2]#Name[abc][Error][主人公]";
+  const found = checker.scanMarkup(text);
+  assert.deepEqual(found.map((f) => [f.kind, text.slice(f.s, f.e)]), [
+    ['code', '#Color[23]'], ['ruby', '#Ruby[町はずれ,ハズレ]'], ['ruby', "[見習い番人'ガード]"], ['code', '#Scale[1.2]']]);
+  // 注音只留本體；方括號裡不是數字的 #Name[abc]、沒有撇號的 [Error] 和 [主人公] 不認，原樣保留
+  assert.equal(checker.plain(text), '\u3000あ町はずれい見習い番人#Name[abc][Error][主人公]');
+  assert.deepEqual(checker.codesOf('#Color[23]甲#Color[23]乙#Name[1]'), ['#Color[23]', '#Name[1]']);
+  // 讀音是空的、跨行、裡面還有撇號的方括號句子不是注音，原樣保留
+  for (const t of ["[注：'引用']", "[abc']", "[甲\n乙'丙]", '#Ruby[甲\n乙,丙]']) assert.equal(checker.plain(t), t);
+  // 相同原文：不看控制碼、換行、全角空格，注音只看本體；只差「」『』【】的不算相同，算相似
+  assert.equal(checker.sameKey('#Color[23]\u3000あ\nい'), checker.sameKey('あい'));
+  assert.equal(checker.sameKey('#Ruby[町,マチ]へ'), checker.sameKey("[町'まち]へ"));
+  assert.notEqual(checker.sameKey('「あい」'), checker.sameKey('あい'));
+  assert.equal(checker.looseKey('「あい」'), checker.looseKey('【あ\u3000い】'));
+  assert.equal(tm.norm('#Color[23]「あ\nい」'), tm.norm('あい'));
+  // 字數：控制碼不算，注音只算本體；原文譯文同一套算法
+  assert.equal(checker.textWidth('#Color[23]甲乙#Ruby[城郊,Hazure]'), 4);
+  assert.deepEqual(checker.measure('#Color[23]甲乙\n#Scale[1.2]丙'), { lines: 2, maxLine: 2, total: 3.5 });
+  assert.deepEqual(checker.checkFormat('あ', '#Color[23]一二三四五', { lineLimit: 5, limit: 5 }), []);
+  assert.deepEqual(checker.checkFormat('あ', '#Color[23]一二三四五六', { lineLimit: 5 }), ['單行字數超過：第 1 行 6 字，上限 5']);
+});
+
+test('checker: 控制碼的個數要和原文一致（每種分開數）；注音標記不查；術語仍用原樣的完整文字', () => {
+  assert.deepEqual(checker.checkCodes('#Color[23]あ#Color[23]い', '#Color[23]甲#Color[23]乙'), []);
+  assert.deepEqual(checker.checkCodes('#Color[23]あ#Color[23]い#Name[1]', '#Color[23]甲#Scale[1.2]'),
+    ['控制碼個數和原文不一致：#Color[23] 原文 2 個、譯文 1 個；#Name[1] 原文 1 個、譯文 0 個；#Scale[1.2] 原文 0 個、譯文 1 個']);
+  assert.deepEqual(checker.checkCodes('#Color[23]あ', ''), [], '還沒翻的格子不查');
+  assert.deepEqual(checker.checkCodes("#Ruby[町,マチ][番人'ガード]", '城鎮'), [], '注音標記不查個數');
+  // [本體'讀音] 整個是一條術語；#Ruby[甲,乙] 裡的甲、乙各是一條。都在原樣文字裡找
+  const T = checker.compileTerms([{ ja: "[見習い番人'ガード]", zh: "[見習守衛'Guard]" }, { ja: '町はずれ', zh: '城郊' }, { ja: 'ハズレ', zh: 'Hazure' }]);
+  const used = (ja, zh) => Object.fromEntries(checker.checkJa(ja, zh, null, T).terms.map((t) => [t.ja, t.used]));
+  assert.deepEqual(used("[見習い番人'ガード]が#Ruby[町はずれ,ハズレ]へ", "[見習守衛'Guard]去了#Ruby[城郊,Hazure]"), { "[見習い番人'ガード]": true, 町はずれ: true, ハズレ: true });
+  assert.deepEqual(used("[見習い番人'ガード]が#Ruby[町はずれ,ハズレ]へ", '見習守衛去了城郊'), { "[見習い番人'ガード]": false, 町はずれ: true, ハズレ: false });
+  // 顯示用的標記：控制碼整個、注音的外殼和讀音（本體不標）
+  const ja = '#Color[23]#Ruby[町,マチ]へ';
+  assert.deepEqual(checker.markupMarks(ja).map((m) => [m.type, ja.slice(m.s, m.e)]), [['code', '#Color[23]'], ['ruby', '#Ruby['], ['ruby', ',マチ]']]);
 });

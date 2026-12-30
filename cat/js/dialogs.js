@@ -51,6 +51,9 @@
       chips.textContent = '';
       chosen = undefined;
       const ci = +selColor.value, ji = +selJa.value;
+      hasColors = false; allBtn = null;
+      // 統一用的表格：就是要看所有顏色的行，不用選
+      if (unifyTable) { chosen = ALL; info.textContent = ''; return; }
       if (ci < 0) { chosen = ALL; info.textContent = '這份表格沒有分配顏色，將加載全部 ' + rows.slice(1).filter((r) => r.c[ji]).length + ' 行'; return; }
       const counts = new Map();
       for (const r of rows.slice(1)) if (r.c[ji]) counts.set(r.c[ci] || '', (counts.get(r.c[ci] || '') || 0) + 1);
@@ -60,18 +63,69 @@
         info.textContent = '';
       };
       for (const [name, n] of counts) {
-        const b = h('button', { type: 'button', class: 'chip-btn' }, (name || '（未分配）') + ' ' + n + ' 行');
+        // 按鈕上帶這個顏色的小色塊（名字認不出的是灰色斜紋），找自己的顏色不用逐個讀字
+        const b = h('button', { type: 'button', class: 'chip-btn' }, name ? BC.ui.tint(h('i', { class: 'csw' }), name) : null, (name || '（未分配）') + ' ' + n + ' 行');
         b.addEventListener('click', () => pick(name, b));
         chips.append(b);
       }
       // 「全部」只在整份不到一千行的小表格裡提供：大表格一個人不會翻全部，一次加載幾萬行也很慢
       const total = [...counts.values()].reduce((n, v) => n + v, 0);
-      if (total < ALL_MAX) {
-        const all = h('button', { type: 'button', class: 'chip-btn' }, '全部');
-        all.addEventListener('click', () => pick(ALL, all));
-        chips.append(all);
-      }
+      allBtn = null;
+      allSmall = total < ALL_MAX;
+      hasColors = true;
       info.textContent = '請點擊自己負責的顏色';
+      syncAll();
+    }
+    let allBtn = null, allSmall = false, hasColors = false;
+    /** 「全部」這個選項要不要出現：該出現時才建出來，不該出現時拿掉（正選著它就取消） */
+    function syncAll() {
+      if (!hasColors) return;
+      const want = allSmall;
+      if (want && !allBtn) {
+        const b = h('button', { type: 'button', class: 'chip-btn' }, '全部');
+        b.addEventListener('click', () => { chosen = ALL; for (const x of chips.children) x.classList.toggle('on', x === b); info.textContent = ''; });
+        allBtn = b;
+        chips.append(b);
+      } else if (!want && allBtn) {
+        allBtn.remove(); allBtn = null;
+        if (chosen === ALL) { chosen = undefined; info.textContent = '請點擊自己負責的顏色'; }
+      }
+    }
+
+    // 階段：不設默認值，必須自己選
+    let stage = null, ghost = false;
+    const STAGES = [['first', '初翻'], ['proof', '校對'], ['review', '回看']];
+    const stageChips = h('div', { class: 'chips' });
+    const ghostBox = h('div', { class: 'field', hidden: true });
+    // 統一用的表格（有「回看留檔」列、而且裡面已經有內容，也就是回看稿已經匯總進來）：
+    // 階段只能是統一、顏色就是全部，都不用選，對話框裡也不列出來。這樣的表格也就不能被當成初翻、校對、回看導入。
+    // 組員拿到的表格這一列是空的或根本沒有，走的是平常的流程，看不到「統一」這回事
+    let unifyTable = false;
+    const colorField = h('div', { class: 'field' }), stageField = h('div', { class: 'field' }), unifyLine = h('div', { class: 'field', id: 'unify-line', hidden: true });
+    function detectUnify() {
+      const at = (r, c) => (c >= 0 ? r.c[c] || '' : '');
+      unifyTable = !!cols && cols.review >= 0 && rows.slice(1).some((r) => at(r, cols.review) !== '');
+    }
+    function renderStages() {
+      if (unifyTable) stage = 'unify'; else if (stage === 'unify') stage = null;
+      colorField.hidden = stageField.hidden = unifyTable;
+      unifyLine.hidden = !unifyTable;
+      if (unifyTable) {
+        const ji = +selJa.value;
+        unifyLine.textContent = '';
+        unifyLine.append(h('span', null, '統一用的表格'), h('div', null, '全部顏色，共 ' + rows.slice(1).filter((r) => r.c[ji]).length + ' 行。不用選顏色和階段。'));
+      }
+      stageChips.textContent = '';
+      for (const [value, label] of STAGES) {
+        const b = h('button', { type: 'button', class: 'chip-btn' + (value === stage ? ' on' : '') }, label);
+        b.addEventListener('click', () => {
+          stage = value;
+          for (const x of stageChips.children) x.classList.toggle('on', x === b);
+          ghostBox.hidden = value !== 'first';
+        });
+        stageChips.append(b);
+      }
+      ghostBox.hidden = stage !== 'first';
     }
 
     async function loadSheet() {
@@ -81,13 +135,15 @@
       selJa = colSelect(header, cols.ja);
       selZh = colSelect(header, cols.zh);
       selColor = colSelect(header, cols.color, true);
-      for (const s of [selJa, selColor]) s.addEventListener('change', renderColors);
+      for (const s of [selJa, selColor]) s.addEventListener('change', () => { renderColors(); renderStages(); });
+      detectUnify();
       colBox.textContent = '';
       // 表頭符合約定時不需要使用者確認列，直接隱藏
       colBox.hidden = cols.named && cols.color >= 0;   // 顏色列認不出來時也要讓使用者自己指定
       colBox.append(h('div', { class: 'warn' }, cols.named ? '沒有認出顏色（分配）列，請在下面指定。' : '表頭和約定的名稱不同，請確認下面的列是否正確。'),
         field('原文列', selJa), field('譯文列', selZh), field('顏色（分配）列', selColor));
       renderColors();
+      renderStages();
     }
     selSheet.value = String(sheetIdx);
     selSheet.addEventListener('change', guard(async () => {
@@ -96,11 +152,6 @@
     }));
     await loadSheet();
 
-    // 階段：不設默認值，必須自己選
-    let stage = null, ghost = false;
-    const STAGES = [['first', '初翻'], ['proof', '校對'], ['review', '回看']];
-    const stageChips = h('div', { class: 'chips' });
-    const ghostBox = h('div', { class: 'field', hidden: true });
     const ghostChips = h('div', { class: 'chips' });
     for (const [value, label] of [[false, '留空'], [true, '顯示原文']]) {
       const b = h('button', { type: 'button', class: 'chip-btn' + (value === ghost ? ' on' : '') }, label);
@@ -108,15 +159,9 @@
       ghostChips.append(b);
     }
     ghostBox.append(h('span', null, '還沒翻譯的格子'), ghostChips, h('small', null, '「顯示原文」只是把原文以灰色顯示在格子裡方便對照著改；改過或按 Ctrl+Enter 確認後才算譯文，沒動過的格子保存和導出時仍是空的。'));
-    for (const [value, label] of STAGES) {
-      const b = h('button', { type: 'button', class: 'chip-btn' }, label);
-      b.addEventListener('click', () => {
-        stage = value;
-        for (const x of stageChips.children) x.classList.toggle('on', x === b);
-        ghostBox.hidden = value !== 'first';
-      });
-      stageChips.append(b);
-    }
+    colorField.append(h('span', null, '我的顏色'), chips, info);
+    stageField.append(h('span', null, '現在的階段'), stageChips);
+    renderStages();
 
     let busy = false;
     const start = (useDisk) => async (close) => {
@@ -153,11 +198,12 @@
         // 別的顏色的行一律不收：不存、也不拿來當相似句的參考。每個人只看得到自己負責的行
         if (chosen !== ALL && at(r, ci) !== chosen) continue;
         list.push({
-          pid: id, i: list.length, r: r.r, ja: j, zh: z, zh0: z, v1: at(r, cols.first), v2: at(r, cols.proof), note: at(r, cols.note), note0: at(r, cols.note),
+          pid: id, i: list.length, r: r.r, ja: j, zh: z, zh0: z, v1: at(r, cols.first), v2: at(r, cols.proof), v3: at(r, cols.review), note: at(r, cols.note), note0: at(r, cols.note),
           // 初翻階段：導入前就有內容的格子鎖定。只在這裡判定這一次，之後跟著稿件保存，不會重新判定
           // 標了「回看去抄作業」的行，初翻和校對階段可以不處理，也先鎖上（標記可能不齊，可以手動解鎖）
-          lock: (stage === 'first' && z !== '') || (stage !== 'review' && BC.dicts.rowMark({ note0: at(r, cols.note), dup: at(r, cols.dup) }).kind === 'copy'),
-          tag: at(r, cols.tag), dup: at(r, cols.dup), file: at(r, cols.file), ref: '',
+          // 回看和統一階段什麼都不鎖
+          lock: (stage === 'first' && z !== '') || (stage !== 'review' && stage !== 'unify' && BC.dicts.rowMark({ note0: at(r, cols.note), dup: at(r, cols.dup) }).kind === 'copy'),
+          tag: at(r, cols.tag), dup: at(r, cols.dup), file: at(r, cols.file), ref: '', color: at(r, ci).trim(),
         });
       }
       if (!list.length) throw new Error('沒有符合條件的行，請確認列和顏色');
@@ -165,7 +211,7 @@
       const now = Date.now();
       await store.createProject({
         id, name, fileName: file.name, sheetIdx, sheetName: wb.sheets[sheetIdx].name,
-        cols: { ja, zh, color: ci, tag: cols.tag, dup: cols.dup, file: cols.file, proof: cols.proof, first: cols.first, note: cols.note },
+        cols: { ja, zh, color: ci, tag: cols.tag, dup: cols.dup, file: cols.file, review: cols.review, proof: cols.proof, first: cols.first, note: cols.note },
         color: chosen === ALL ? null : chosen, stage, ghost: stage === 'first' && ghost,
         remote: { project: cfg.info.project, code: cfg.info.code }, limit: cfg.info.limit, lineLimit: cfg.info.lineLimit, sameLines: cfg.info.sameLines,
         rev: 0, created: now,
@@ -184,8 +230,7 @@
     dialog(file.name, h('div', { class: 'form' },
       content.length > 1 ? field('工作表', selSheet) : null,
       colBox,
-      h('div', { class: 'field' }, h('span', null, '我的顏色'), chips, info),
-      h('div', { class: 'field' }, h('span', null, '現在的階段'), stageChips),
+      colorField, stageField, unifyLine,
       ghostBox,
       cfg.warnings.map((w) => h('div', { class: 'warn' }, w)),
       h('div', { class: 'muted' }, '開始後，工具會在存檔文件夾「' + wd.state().name + '」裡自動保存兩個文件：進度文件（…_譯文.csv）和這份表格的副本（…_原表.xlsx，導出時用）。請不要改名、刪除，也不要用 Excel 改它們。')
@@ -200,7 +245,9 @@
     const again = async () => { d.close(); await projects(); };
     const undoBtn = () => h('button', { onclick: guard(async () => { d.close(); await restorePoints(); }) }, '退回較早的版本');
     // 正開著的稿件沒有列在下面時（進度存在別的文件夾、文件夾還沒允許或讀不到）單獨列一行：退回較早的版本要一直有入口
-    const lone = () => (A.S.proj ? h('div', { class: 'item' }, h('div', null, h('b', null, A.S.proj.name), h('span', { class: 'badge' }, '正在翻'), h('div', { class: 'muted' }, '目前打開的稿件')), undoBtn()) : '');
+    // 目前打開的那一份：不用牌子，整行左邊一條色條加淡底色，右側按鈕旁邊寫「目前打開」。階段另有自己的彩色牌子
+    const nowText = () => h('span', { class: 'cur-text' }, h('i'), '目前打開');
+    const lone = () => (A.S.proj ? h('div', { class: 'item cur' }, h('div', null, h('b', null, A.S.proj.name), A.stageBadge(A.S.proj.stage), h('div', { class: 'muted' }, '進度文件不在這個存檔文件夾裡，或還讀不到')), nowText(), undoBtn()) : '');
     // 第一行：存檔文件夾。所有稿件都存在這裡
     box.append(h('div', { class: 'wd-row' },
       h('span', null, st.has ? '存檔文件夾：' + st.name : '還沒有選擇存檔文件夾'),
@@ -223,8 +270,9 @@
       if (current) listed = true;
       const facts = [who && who.total ? '已譯 ' + who.done + ' / ' + who.total + ' 行' : '', '上次保存 ' + fmtTime(it.modified),
         it.twin ? '⚠ 這是上面某份稿件的副本' : '', who ? '' : '⚠ 讀不出來：可能正被別的程序開著，或不是本工具保存的文件'].filter(Boolean).join('　');
-      box.append(h('div', { class: 'item' },
-        h('div', null, h('b', null, it.name), current ? h('span', { class: 'badge' }, '正在翻') : null, h('div', { class: 'muted' }, facts)),
+      box.append(h('div', { class: 'item' + (current ? ' cur' : '') },
+        h('div', null, h('b', null, it.name), who ? A.stageBadge(who.stage) : null, h('div', { class: 'muted' }, facts)),
+        current ? nowText() : null,
         current ? undoBtn() : null,
         who && !current ? h('button', { onclick: guard(async () => { d.close(); await A.openFromHandle(it.handle); }) }, '打開') : null));
     }

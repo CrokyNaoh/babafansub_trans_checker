@@ -288,7 +288,11 @@
   }
 
   /** 從零產生一份簡單的 xlsx（文字單元格、自動換行）。rows: string[][] */
-  async function build(rows, sheetName) {
+  /** widths：各列的寬度（字符數）；不給就用派發表格那一套（file 窄、原文和譯文寬） */
+  async function build(rows, sheetName, widths) {
+    const cols = widths && widths.length
+      ? widths.map((w, k) => '<col min="' + (k + 1) + '" max="' + (k + 1) + '" width="' + (+w || 10) + '" customWidth="1"/>').join('')
+      : '<col min="1" max="1" width="10" customWidth="1"/><col min="2" max="4" width="14" customWidth="1"/><col min="5" max="9" width="46" customWidth="1"/>';
     const body = rows.map((cells, r) =>
       '<row r="' + (r + 1) + '">' + cells.map((v, c) => newCell('', colName(c) + (r + 1), 1, v == null ? '' : String(v))).join('') + '</row>'
     ).join('');
@@ -302,7 +306,7 @@
       'xl/workbook.xml': X + '<workbook xmlns="' + main + '" xmlns:r="' + rel + '"><sheets><sheet name="' + escapeAttr(sheetName || 'Sheet1') + '" sheetId="1" r:id="rId1"/></sheets></workbook>',
       'xl/_rels/workbook.xml.rels': X + '<Relationships xmlns="' + pkg + '/relationships"><Relationship Id="rId1" Type="' + rel + '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' + rel + '/styles" Target="styles.xml"/></Relationships>',
       'xl/styles.xml': X + '<styleSheet xmlns="' + main + '"><fonts count="1"><font><sz val="11"/><name val="Microsoft JhengHei"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs></styleSheet>',
-      'xl/worksheets/sheet1.xml': X + '<worksheet xmlns="' + main + '"><cols><col min="1" max="1" width="10" customWidth="1"/><col min="2" max="4" width="14" customWidth="1"/><col min="5" max="9" width="46" customWidth="1"/></cols><sheetData>' + body + '</sheetData></worksheet>',
+      'xl/worksheets/sheet1.xml': X + '<worksheet xmlns="' + main + '"><cols>' + cols + '</cols><sheetData>' + body + '</sheetData></worksheet>',
     };
     return BC.zip.write(Object.keys(files).map((name) => ({ name, data: enc.encode(files[name]) })));
   }

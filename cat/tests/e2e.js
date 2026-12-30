@@ -111,7 +111,7 @@ const log = (...a) => console.log('·', ...a);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/請先點擊自己負責的顏色|請先選擇現在的階段|已經在另一個標籤頁打開|模擬文件被佔用|已經有內容了|已經導入過了|不在現在的存檔文件夾裡|沒能更新|503|404|Failed to load resource|格式不合法|詞庫更新失敗|項目或密鑰不對|沒有填/.test(m.text())) errors.push('console: ' + m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/請先點擊自己負責的顏色|請先選擇現在的階段|已經在另一個標籤頁打開|模擬文件被佔用|已經有內容了|已經導入過了|不在現在的存檔文件夾裡|沒能更新|503|404|Failed to load resource|格式不合法|下載到的不是工具文件|沒能下載新版|詞庫更新失敗|項目或密鑰不對|沒有填/.test(m.text())) errors.push('console: ' + m.text()); });
   // 先確認以 file:// 直接打開時頁面能正常啟動（使用者實際的打開方式）
   await page.goto(file_url);
   await page.waitForSelector('#btn-workdir');
@@ -881,7 +881,7 @@ const log = (...a) => console.log('·', ...a);
     await page.click('#btn-projects');
     await page.waitForSelector('dialog .item:has-text("scenario・紅色・初翻")');
     const text = await page.textContent('dialog .dlg-body');
-    assert.ok(/存檔文件夾/.test(text) && !/還沒存進存檔文件夾/.test(text) && /正在翻/.test(text) && new RegExp('已譯 \\d+ / ' + redTodo + ' 行').test(text), '稿件列表不對：' + text.slice(0, 120));
+    assert.ok(/存檔文件夾/.test(text) && !/還沒存進存檔文件夾/.test(text) && /目前打開/.test(text) && new RegExp('已譯 \\d+ / ' + redTodo + ' 行').test(text), '稿件列表不對：' + text.slice(0, 120));
     await page.screenshot({ path: path.join(outDir, 'projects.png') });
     await page.click('dialog .dlg-head .x');
     // 導入時的表格副本已經在存檔文件夾裡
@@ -1003,6 +1003,29 @@ const log = (...a) => console.log('·', ...a);
   // 一路 Tab 走 20 行，不能多出任何譯文
   for (let k = 0; k < 20; k++) await page.keyboard.press('Tab');
   assert.deepEqual(await snap(), { locked: 1, done: 3, total: 200 });
+  // 用快捷鍵一路往下走：當前行不會貼在表格最底下（落到最下面四分之一就自動往上滾，停在離頂約三分之一處）；往上走時對稱
+  {
+    const where = () => S(() => { const g = document.getElementById('grid'), b = g.getBoundingClientRect(), r = BC.app.S.active.el.getBoundingClientRect(); return { top: (r.top - b.top) / b.height, bottom: (r.bottom - b.top) / b.height, scroll: g.scrollTop, max: g.scrollHeight - g.clientHeight, i: BC.app.S.active.i }; });
+    let scrolled = 0, last = (await where()).scroll;
+    for (let k = 0; k < 30; k++) {
+      await page.keyboard.press('Tab');
+      const w = await where();
+      assert.ok(w.bottom <= 0.75 + 0.01 || w.scroll >= w.max - 1, '往下走到第 ' + w.i + ' 行時它貼在底部：' + JSON.stringify(w));
+      if (w.scroll !== last) { scrolled++; assert.ok(Math.abs(w.top - 1 / 3) < 0.02 || w.scroll >= w.max - 1, '自動滾動後當前行應在離頂約三分之一處：' + JSON.stringify(w)); }
+      last = w.scroll;
+    }
+    assert.ok(scrolled >= 2, '往下走 30 行應該自動滾過幾次，實際 ' + scrolled);
+    for (let k = 0; k < 30; k++) {
+      await page.keyboard.press('Shift+Tab');
+      const w = await where();
+      assert.ok(w.top >= 0.25 - 0.01 || w.scroll <= 1, '往上走到第 ' + w.i + ' 行時它貼在頂部：' + JSON.stringify(w));
+    }
+    // 用鼠標點靠近底部的行：不滾
+    const before = (await where()).scroll;
+    const lowIdx = await S(() => { const g = document.getElementById('grid').getBoundingClientRect(); const R = BC.app.S.rows.filter((r) => r.rendered && !r.el.hidden && !r.lock); const hit = R.filter((r) => { const b = r.el.getBoundingClientRect(); return b.top > g.top + g.height * 0.8 && b.bottom < g.bottom - 4; })[0]; return hit ? hit.i : -1; });
+    if (lowIdx >= 0) { await rowLoc(lowIdx).locator('textarea').click(); assert.equal((await where()).scroll, before, '用鼠標點靠近底部的行，表格不應該自己滾'); await page.keyboard.press('Escape'); }
+    assert.deepEqual(await snap(), { locked: 1, done: 3, total: 200 }, '來回走動不能多出譯文');
+  }
   // 灰色原文上打了字、離開這一格（這時已經存成譯文）、再回來把那個字刪掉：內容和原文一模一樣，
   // 這是一句存過的譯文被改成和原文相同（只有標點的台詞常常如此），要照樣存下，不能丟成空格
   {
@@ -1523,6 +1546,36 @@ const log = (...a) => console.log('·', ...a);
     log('校對導出：留檔不對的行數', bad);
     assert.equal(bad, 0);
   }
+  // ---------- 導出週報：只有自己這部分，file、標籤、原文，加各階段的譯文；沒有行號、備註、顏色、info 頁簽 ----------
+  const weekly = async (name) => {
+    const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#btn-weekly')]);
+    const file = path.join(outDir, name);
+    await d.saveAs(file);
+    const wb = await xlsx.open(fs.readFileSync(file));
+    return { name: d.suggestedFilename(), sheets: wb.sheets.map((s) => s.name), rows: await sheetOf(file), raw: fs.readFileSync(file) };
+  };
+  {
+    const w = await weekly('weekly_proof.xlsx');
+    assert.match(w.name, /^proof_紅色_校對_週報_\d{4}-\d{2}-\d{2}\.xlsx$/);
+    assert.deepEqual(w.sheets, ['週報'], '只有一個工作表，沒有 info 頁簽');
+    assert.deepEqual(w.rows.get(1), ['file', '標籤', '原文', '初翻', '校對']);
+    assert.equal(w.rows.size, (await S(() => BC.app.S.rows.length)) + 1, '自己這部分的所有行都在');
+    // 第 2 行：初翻留檔是空的，用導入時的譯文當初翻；第 4 行校對改過；第 3 行初翻留檔本來就有
+    assert.deepEqual(w.rows.get(2).slice(3), ['初翻譯文0。', '初翻譯文0。']);
+    assert.deepEqual(w.rows.get(4).slice(3), ['初翻譯文2。', '初翻譯文2，校對改了這裡。']);
+    assert.deepEqual([w.rows.get(2)[0], w.rows.get(2)[2]], [red[0][0], red[0][4]]);
+    assert.ok([...w.rows.values()].every((c) => c.length <= 5), '不能多出別的列');
+    // 不該出去的東西：備註、項目、密鑰、後台地址、顏色名。每一格的文字裡都不能有；文件裡每個部件解開後也不能有
+    const parts = globalThis.BC.zip.read(w.raw), names = parts.entries.map((e) => e.name), texts = [];
+    for (const n of names) texts.push(new TextDecoder('utf-8').decode(await parts.get(n)));
+    assert.ok(names.includes('xl/worksheets/sheet1.xml') && names.length >= 5, names.join(' '));
+    assert.deepEqual(names.filter((n) => /docProps|comments|sheet2/.test(n)), [], '不該有作者信息、批註、第二個工作表之類的部件：' + names.join(' '));
+    for (const leak of ['導入前的備註', 'k123', 'demo', '127.0.0.1', '紅色']) {
+      assert.ok(![...w.rows.values()].some((c) => c.some((v) => String(v || '').includes(leak))), '週報的格子裡不能有 ' + leak);
+      assert.ok(!texts.some((x) => x.includes(leak)), '週報文件的任何部件裡都不能有 ' + leak);
+    }
+    assert.ok(texts.some((x) => /<col min="3" max="3" width="46"/.test(x)), '原文列要夠寬');
+  }
 
   // ---------- 回看 ----------
   await importFile(reviewFile, '回看', false);
@@ -1550,9 +1603,304 @@ const log = (...a) => console.log('·', ...a);
     log('回看導出：被動到的留檔格', touched);
     assert.equal(touched, 0, '回看只寫譯文列，不動留檔');
   }
+  {
+    const w = await weekly('weekly_review.xlsx');
+    assert.match(w.name, /^review_紅色_回看_週報_\d{4}-\d{2}-\d{2}\.xlsx$/);
+    assert.deepEqual(w.rows.get(1), ['file', '標籤', '原文', '初翻', '校對', '回看']);
+    assert.deepEqual(w.rows.get(3).slice(3), ['初翻譯文1。', '初翻譯文1。', '初翻譯文1。回看補了一句。']);
+    assert.deepEqual(w.rows.get(2).slice(3), ['初翻譯文0。', '校對改過的譯文0。', '校對改過的譯文0。']);
+    log('週報', '校對 5 列、回看 6 列；' + (w.rows.size - 1) + ' 行');
+  }
+  // ---------- 控制碼、注音標記、相同原文的新算法、按原因篩選 ----------
+  {
+    const line = (ja) => ['f', '紅色', '', '', ja, '', '', '', ''];
+    const codeFile = await mk('codes.xlsx', [
+      line('#Color[23]\u3000こんにちは#Name[1]'),          // 0：兩個控制碼
+      line('こんにちは'),                                   // 1：清理後和第 0 行一樣 → 相同原文
+      line('「こんにちは」'),                               // 2：只差引號 → 相似，不算相同
+      line('#Ruby[町はずれ,ハズレ]へ\n行く'),               // 3：注音標記
+      line("[町はずれ'まちはずれ]へ行く"),                  // 4：另一種注音寫法，本體相同 → 和第 3 行相同
+      line('軟件と計画'),                                   // 5
+      line('#Scale[1.2]おはよう'),                          // 6
+    ], [['項目', 'demo'], ['密鑰', 'k123'], ['單行字數上限', '6'], ['單格字數上限', ''], ['行數一致', '']]);
+    await importFile(codeFile, '初翻', false);
+    const R = (fn, arg) => S(fn, arg);
+    // 相同原文：不看控制碼、換行、全角空格，注音只看本體；只差引號的歸到相似句
+    assert.deepEqual(await R(() => BC.app.S.rows.map((r) => BC.grid.dupOthers(r).map((o) => o.i))), [[1], [0], [], [4], [3], [], []]);
+    // 顯示：控制碼整個、注音的外殼和讀音帶淡化的標記，本體不帶
+    const dim = (n, col) => rowLoc(n).locator(col + ' .cd').evaluateAll((els) => els.map((e) => e.textContent));
+    assert.deepEqual(await dim(0, '.c-ja'), ['#Color[23]', '#Name[1]']);
+    assert.deepEqual(await dim(3, '.c-ja'), ['#Ruby[', ',ハズレ]']);
+    assert.deepEqual(await dim(4, '.c-ja'), ['[', "'まちはずれ]"]);
+    // 字數不算控制碼；控制碼少了一個是紅色錯誤
+    await typeIn(0, '#Color[23]你好啊各位');
+    assert.deepEqual(await R(() => [BC.app.S.rows[0].fmt, BC.app.S.rows[0].codeErr]), [[], ['控制碼個數和原文不一致：#Name[1] 原文 1 個、譯文 0 個']]);
+    assert.ok((await page.textContent('#panel')).includes('譯文：5字×1行'), '右側的字數不算控制碼：' + (await page.textContent('#panel')).slice(0, 80));
+    assert.deepEqual(await dim(0, '.c-zh .bd'), ['#Color[23]']);
+    assert.equal(await rowLoc(0).locator('.p-alert.lv-err').count(), 1, '控制碼個數不對應該是紅色三角');
+    // 鼠標移到原文的控制碼上：懸浮框裡的按鈕把它插到譯文的光標位置
+    await rowLoc(0).locator('.c-ja .cd', { hasText: '#Name[1]' }).hover();
+    await page.waitForSelector('#tip:visible button:has-text("插入到譯文")');
+    await page.click('#tip button:has-text("插入到譯文")');
+    assert.equal(await R(() => BC.app.S.rows[0].zh), '#Color[23]你好啊各位#Name[1]');
+    assert.deepEqual(await R(() => BC.app.S.rows[0].codeErr), []);
+    await page.screenshot({ path: path.join(outDir, 'codes.png'), clip: { x: 0, y: 0, width: 1500, height: 420 } });
+    // Ctrl+Shift+L：術語後面接著列控制碼
+    await rowLoc(6).locator('textarea').click();
+    await page.keyboard.press('Control+Shift+L');
+    await page.waitForSelector('#pick:visible');
+    assert.ok((await page.textContent('#pick')).includes('#Scale[1.2]'), '列表裡應該有這一格的控制碼');
+    await page.keyboard.press('Enter');
+    assert.equal(await R(() => BC.app.S.rows[6].zh), '#Scale[1.2]');
+    // 相同原文的譯文是否一致：同樣不看控制碼和換行
+    await typeIn(1, '你好啊\n各位');
+    assert.deepEqual(await R(() => [0, 1].map((i) => BC.grid.status(BC.app.S.rows[i]).dup)), [false, false], '只差控制碼和換行的兩句譯文算一致');
+    await rowLoc(1).locator('textarea').click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.insertText('你們好');
+    assert.deepEqual(await R(() => [0, 1].map((i) => BC.grid.status(BC.app.S.rows[i]).dup)), [true, true]);
+    // 只差引號的那一句（第 2 行）不在「相同原文」裡，而是把上面兩句列在相似句裡（相似句只列已經有譯文的行）
+    assert.deepEqual(await R(() => BC.app.S.tm.query(BC.app.S.rows[2].ja, { min: 0.6, limit: 6, skip: (e) => e === BC.app.S.rows[2].tmEntry }).map((x) => [x.row, x.score]).sort()), [[0, 1], [1, 1]], '只差引號的句子應該出現在相似句裡');
+    // 按原因篩選：下拉裡各項帶行數，沒有的不列出來
+    await typeIn(5, '軟件');                 // 錯詞（項目標籤 alpha 的條目）
+    await typeIn(4, '一二三四五六七');       // 單行超過 6 個字 → 格式錯誤
+    await page.keyboard.press('Tab');
+    await waitSaved(/已保存/);
+    const opts = () => page.$$eval('#filter option[data-name]', (els) => Object.fromEntries(els.map((e) => [e.value, e.hidden ? null : e.textContent])));
+    assert.deepEqual(await opts(), { errAll: '全部錯誤（2）', errWord: '錯詞（1）', errKana: null, errFmt: '格式錯誤（1）', errCode: null, infoAll: '全部提醒（2）', miss: null, dup: '相同原文譯文不一致（2）' });
+    for (const [value, want] of [['errWord', [5]], ['errFmt', [4]], ['errAll', [4, 5]], ['dup', [0, 1]], ['infoAll', [0, 1]]]) {
+      await page.selectOption('#filter', value);
+      assert.deepEqual(await R(() => BC.app.S.rows.filter((r) => !r.el.hidden).map((r) => r.i)), want, '篩選 ' + value);
+    }
+    await page.selectOption('#filter', 'all');
+    await rowLoc(6).locator('textarea').click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Tab');
+    await typeIn(6, '早安');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => { const o = document.querySelector('#filter option[value=errCode]'); return !o.hidden && o.textContent === '控制碼個數不對（1）'; }, null, { timeout: 10000 });
+    await waitSaved(/已保存/);
+  }
+
+  // ---------- 統一：只有「回看留檔」有內容的表格才有這個階段 ----------
+  {
+    const head9 = ['file', '顏色', '標籤', '備註', '日本語原文', '繁中翻譯', '回看留檔', '校對留檔', '初翻留檔'];
+    const INFO5 = [['項目', 'demo'], ['密鑰', 'k123'], ['單行字數上限', ''], ['單格字數上限', ''], ['行數一致', '']];
+    const body = (withReview) => {
+      let n = 0;
+      const row = (color, note, ja, f, g, hh, i) => [n++ < 2 ? 'f1' : n <= 4 ? 'f2' : 'f3', color, '', note, ja, f, withReview ? g : '', hh, i];
+      const out = [
+        row('紅色', '', 'こんにちは', '你好', '你好', '您好', '您好'),
+        row('月白', '', '#Color[23]こんにちは', '#Color[23]哈囉', '#Color[23]哈囉', '#Color[23]哈囉', '#Color[23]哈囉'),
+        row('紅色', '回看階段請去統一表抄作業', '計画を立てる', '訂立計畫', '訂立計畫', '訂立計劃', '訂立計劃'),
+        row('橙色', '', '軟件', '軟件，已統一', '軟件', '軟件', '軟件'),   // 拿到手時「繁中翻譯」已經和回看留檔不同：算統一改過
+      ];
+      // 最後一行沒有回看稿（回看稿只匯總了一部分時會這樣）
+      for (let k = 0; k < 1100; k++) out.push(row('橙色', '', 'テスト' + k, '測試' + k, k === 1099 ? '' : '測試' + k, '測試' + k, '測試' + k));
+      return out;
+    };
+    const mk9 = async (name, withReview) => {
+      const file = path.join(outDir, name);
+      fs.writeFileSync(file, await xlsx.addSheets(await xlsx.open(await xlsx.build([head9].concat(body(withReview)), 'Scenario')), [{ name: 'info', rows: INFO5 }]));
+      return file;
+    };
+    const openImport = async (file) => {
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), (async () => { await page.click('#btn-projects'); await page.click('dialog button:has-text("導入新的 Excel")'); })()]);
+      await chooser.setFiles(file);
+      await page.waitForSelector('dialog .dlg-foot button.primary');   // 統一表的對話框裡沒有顏色、階段的按鈕，等「開始」出現
+    };
+    const chipTexts = () => page.$$eval('dialog .chip-btn', (els) => els.filter((e) => e.offsetParent).map((e) => e.textContent));
+    // 組員拿到的回看表格：回看留檔列是空的，走平常的流程——要選顏色和階段，沒有「統一」，大表格沒有「全部」
+    await openImport(await mk9('review9.xlsx', false));
+    assert.deepEqual([(await chipTexts()).includes('統一'), (await chipTexts()).includes('全部'), (await chipTexts()).includes('回看'), await page.isVisible('#unify-line')], [false, false, true, false], '回看留檔是空的表格不能出現統一');
+    // 選顏色的按鈕上帶小色塊：認得的名字是它的顏色，認不出的名字（月白）是斜紋
+    assert.deepEqual(await page.$$eval('dialog .chip-btn', (els) => els.filter((e) => e.querySelector('i.csw')).map((e) => [e.textContent.split(' ')[0], getComputedStyle(e.querySelector('i.csw')).backgroundColor, e.querySelector('i.csw').classList.contains('unknown')])),
+      [['紅色', 'rgb(217, 83, 79)', false], ['月白', 'rgba(0, 0, 0, 0)', true], ['橙色', 'rgb(240, 138, 36)', false]]);
+    // 一般組員的稿件（不是統一階段）：沒有色條，行號列頭的小窗裡只有 file，沒有顏色
+    assert.equal(await page.$$eval('#grid .c-no.rc', (els) => els.length), 0, '統一以外的階段不能有色條');
+    await page.click('dialog .dlg-head .x');
+    assert.notEqual(await S(() => BC.app.S.proj.stage), 'unify');
+    await page.click('#hf-no');
+    assert.deepEqual([await page.$$eval('.no-pop #np-files .np-item', (els) => els.length > 1), await page.$$eval('.no-pop #np-colors', (els) => els.length)], [true, 0], '一般組員只有 file 篩選，沒有顏色篩選');
+    await page.keyboard.press('Escape');
+    // 匯總好的統一表：不用選顏色和階段（對話框裡根本不列），直接就是全部顏色、統一階段
+    const unifyFile = await mk9('unify.xlsx', true);
+    await openImport(unifyFile);
+    assert.deepEqual(await chipTexts(), [], '統一表的導入對話框裡不應該有顏色和階段的選項');
+    assert.ok(/統一用的表格/.test(await page.textContent('#unify-line')) && /共 1104 行/.test(await page.textContent('#unify-line')), await page.textContent('#unify-line'));
+    await page.screenshot({ path: path.join(outDir, 'import_unify.png') });
+    await page.click('dialog .dlg-foot button.primary');
+    await page.waitForFunction(() => document.getElementById('proj-name').textContent === 'unify・統一', null, { timeout: 60000 });
+    await waitSaved(/已保存/);
+    assert.equal(await page.textContent('#stage-badge'), '統一');
+    assert.equal(await page.isVisible('#btn-weekly'), false, '統一階段沒有週報');
+    // 階段的牌子有自己的顏色；「我的稿件」裡每份稿件都帶階段牌子，目前打開的那一份是整行的樣子，不再是牌子
+    {
+      const color = (sel) => page.$eval(sel, (e) => getComputedStyle(e).backgroundColor);
+      assert.equal(await color('#stage-badge'), 'rgb(164, 71, 60)', '統一的牌子是紅褐色');
+      await page.click('#btn-projects');
+      await page.waitForSelector('dialog .item.cur');
+      const items = await page.$$eval('dialog .list .item', (els) => els.map((e) => ({ cur: e.classList.contains('cur'), badge: (e.querySelector('.badge') || {}).textContent || '', bg: e.querySelector('.badge') ? getComputedStyle(e.querySelector('.badge')).backgroundColor : '', now: !!e.querySelector('.cur-text'), text: e.textContent })));
+      assert.equal(items.filter((x) => x.cur).length, 1);
+      assert.deepEqual([items.find((x) => x.cur).badge, items.find((x) => x.cur).now, /目前打開/.test(items.find((x) => x.cur).text), items.some((x) => /正在翻/.test(x.text))], ['統一', true, true, false]);
+      const kinds = new Map(items.filter((x) => x.badge).map((x) => [x.badge, x.bg]));
+      assert.ok(kinds.size >= 2 && new Set(kinds.values()).size === kinds.size, '不同階段的牌子顏色要不同：' + JSON.stringify([...kinds]));
+      await page.screenshot({ path: path.join(outDir, 'projects_stage.png') });
+      await page.click('dialog .dlg-head .x');
+    }
+    const U = (fn, arg) => S(fn, arg);
+    assert.deepEqual(await U(() => [BC.app.S.rows.length, BC.app.S.rows.filter((r) => r.lock).length, BC.app.S.rows[2].v3, BC.app.S.rows[0].v2]), [1104, 0, '訂立計畫', '您好'], '全部顏色都收進來、什麼都不鎖、三個留檔都讀到');
+    assert.ok((await page.textContent('#grid-head')).includes('回看稿') && (await page.textContent('#hf-zh')).includes('統一'));
+    assert.equal(await rowLoc(0).locator('.c-proof.changed').count(), 1, '回看相對校對改過的行，對照稿要標出來');
+    // 查錯詞庫時項目標籤 alpha 換成 fin_alpha：只標 fin_alpha 的「計畫」報錯，只標 alpha 的「軟件」不報
+    assert.deepEqual(await U(() => [2, 3].map((i) => BC.app.S.rows[i].zm.filter((m) => m.type === 'err').map((m) => m.word))), [['計畫'], []]);
+    // 抄作業行照常算進度；不同顏色之間相同原文的譯文不一致也要提示
+    assert.deepEqual(await U(() => [BC.grid.status(BC.app.S.rows[2]).skip, BC.grid.status(BC.app.S.rows[0]).dup, BC.grid.status(BC.app.S.rows[1]).dup]), [false, true, true]);
+    assert.equal(await page.$eval('#filter option[value=unifyChanged]', (e) => e.hidden), false);
+    // 「統一改過」是和回看留檔比，不是和導入時比：剛導入、一個字都還沒動，第 4 行（index 3）就已經算改過，改動的字有底色
+    assert.deepEqual(await U(() => [0, 1, 3].map((i) => BC.grid.status(BC.app.S.rows[i]).unifyChanged)), [false, false, true]);
+    assert.equal(await rowLoc(3).locator('.c-zh.changed').count(), 1);
+    assert.deepEqual(await rowLoc(3).locator('.bd .hl-review').evaluateAll((els) => els.map((e) => e.textContent)), ['，已統一']);
+    await page.selectOption('#filter', 'unifyChanged');
+    assert.deepEqual(await U(() => BC.app.S.rows.filter((r) => !r.el.hidden).map((r) => r.i)), [3]);
+    await page.selectOption('#filter', 'all');
+    // ---- 每一行的顏色：行號左邊的色條；認不出的名字是斜紋；都不往格子裡加東西（不影響行高） ----
+    assert.deepEqual(await U(() => [0, 1, 3].map((i) => BC.app.S.rows[i].color)), ['紅色', '月白', '橙色']);
+    assert.deepEqual(await page.$$eval('#grid .row', (els) => els.slice(0, 4).map((e) => { const c = e.querySelector('.c-no'); return [c.classList.contains('rc'), c.classList.contains('unknown'), c.children.length, /rgb\(217, 83, 79\)/.test(getComputedStyle(c).boxShadow), /repeating-linear-gradient/.test(getComputedStyle(c).backgroundImage)]; })),
+      [[true, false, 0, true, false], [true, true, 0, false, true], [true, false, 0, true, false], [true, false, 0, false, false]]);
+    // ---- 行號列頭的小窗：file 和顏色兩個篩選 ----
+    const shownRows = () => U(() => BC.app.S.rows.filter((r) => !r.el.hidden).map((r) => r.i));
+    await page.click('#hf-no');
+    assert.deepEqual(await page.$$eval('#np-files .np-item', (els) => els.map((e) => e.textContent)), ['全部 file1104', 'f12', 'f22', 'f31100']);
+    assert.deepEqual(await page.$$eval('#np-colors .np-item', (els) => els.map((e) => e.textContent)), ['全部顏色1104', '紅色2', '月白1', '橙色1101']);
+    await page.fill('#in-ffile', 'f2');
+    assert.deepEqual(await page.$$eval('#np-files .np-item', (els) => els.map((e) => e.textContent)), ['f22']);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await shownRows(), [2, 3]);
+    assert.ok(await page.$eval('#hf-no', (e) => e.classList.contains('on')) && /file「f2」/.test(await page.textContent('#shown')), await page.textContent('#shown'));
+    await page.click('#np-colors .np-item:has-text("紅色")');
+    assert.deepEqual(await shownRows(), [2], 'file 和顏色兩個篩選可以疊加');
+    assert.ok(/file「f2」、顏色「紅色」/.test(await page.textContent('#shown')), await page.textContent('#shown'));
+    await page.screenshot({ path: path.join(outDir, 'unify_filter.png'), clip: { x: 0, y: 0, width: 1500, height: 520 } });
+    await page.click('#np-clear');
+    assert.equal((await shownRows()).length, 1104);
+    await page.click('#np-colors .np-item:has-text("月白")');
+    assert.deepEqual(await shownRows(), [1]);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$$eval('.no-pop', (els) => els.length), 0, 'Esc 收起小窗');
+    await page.click('#btn-clear-filters');
+    assert.deepEqual([(await shownRows()).length, await U(() => BC.app.S.fcolor + BC.app.S.ffile), await page.$eval('#hf-no', (e) => e.classList.contains('on'))], [1104, '', false]);
+    // ---- 右側面板「各階段的稿」：初翻、校對、回看、現在；初翻上方是負責顏色 ----
+    await rowLoc(0).locator('textarea').click();
+    assert.deepEqual(await page.$$eval('#panel .ver', (els) => els.map((e) => e.textContent)), ['初翻您好', '校對和初翻相同', '回看你好', '現在和回看相同']);
+    assert.deepEqual(await page.$$eval('#panel .ver .hl-proof', (els) => els.map((e) => e.textContent)), ['你']);
+    assert.deepEqual(await page.$eval('#panel', (e) => { const by = e.querySelector('.ver-by'), first = e.querySelector('.ver'); return [by.textContent, !!by.querySelector('i.csw.rc'), by.getBoundingClientRect().bottom <= first.getBoundingClientRect().top + 1]; }), ['紅色', true, true], '負責顏色在初翻的上方，單獨一行');
+    await page.screenshot({ path: path.join(outDir, 'unify_panel.png') });
+    await rowLoc(1).locator('textarea').click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.insertText('#Color[23]你好');
+    await page.keyboard.press('Tab');
+    assert.deepEqual(await U(() => [BC.grid.status(BC.app.S.rows[0]).dup, BC.grid.status(BC.app.S.rows[1]).unifyChanged]), [false, true]);
+    assert.equal(await rowLoc(1).locator('.c-zh.changed').count(), 1);
+    await page.screenshot({ path: path.join(outDir, 'unify.png'), clip: { x: 0, y: 0, width: 1500, height: 420 } });
+    // 導出：只寫改過的「繁中翻譯」，三個留檔列一格都不動
+    const out = await exportTo('unify_out.xlsx'), src = await sheetOf(unifyFile);
+    assert.equal(out.get(3)[5], '#Color[23]你好');
+    let touched = 0;
+    for (const [r, c] of out) for (const k of [0, 1, 2, 3, 4, 6, 7, 8]) if ((c[k] || '') !== ((src.get(r) || [])[k] || '')) touched++;
+    for (const [r, c] of out) if (r !== 3 && (c[5] || '') !== ((src.get(r) || [])[5] || '')) touched++;
+    assert.equal(touched, 0, '統一導出只能動改過的那一格');
+    log('統一', '選項只在回看留檔有內容時出現；全部顏色 ' + (await U(() => BC.app.S.rows.length)) + ' 行；導出只動 1 格');
+    // 沒有回看稿的行（回看留檔是空的）：對照稿直說沒有，不能顯示成「回看把整句刪了」
+    await U(() => BC.grid.showRow(BC.app.S.rows[1103]));
+    await rowLoc(1103).locator('textarea').click();
+    assert.equal(await rowLoc(1103).locator('.c-proof').textContent(), '（沒有回看稿）');
+    assert.deepEqual(await page.$$eval('#panel .ver', (els) => els.map((e) => e.textContent)), ['初翻測試1099', '校對和初翻相同', '回看（沒有回看稿）', '現在測試1099']);
+    assert.equal(await U(() => BC.grid.status(BC.app.S.rows[1103]).unifyChanged), false, '沒有回看稿的行不算統一改過');
+    // 矮的窗口裡小窗不能伸到窗口外面
+    await page.setViewportSize({ width: 1500, height: 420 });
+    await page.click('#hf-no');
+    assert.ok(await page.$eval('.no-pop', (e) => e.getBoundingClientRect().bottom <= innerHeight && e.scrollHeight > e.clientHeight), '小窗要留在窗口裡並且可以滾');
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1500, height: 900 });
+  }
+  // 灰色原文的空格裡插入控制碼：只放進控制碼，不能連整句原文一起存；用懸浮框插到別的行時插在末尾，不用很久以前的光標位置
+  {
+    const line = (ja) => ['f', '紅色', '', '', ja, '', '', '', ''];
+    const g = await mk('codes2.xlsx', [line('#Name[1]こんにちは'), line('さようなら'), line('#Scale[1.2]おはよう')]);
+    await importFile(g, '初翻', true);
+    {
+      // 初翻階段的週報：1 列譯文；格子裡顯示的灰色原文不是譯文，週報裡是空的
+      const w = await weekly('weekly_first.xlsx');
+      assert.match(w.name, /^codes2_紅色_初翻_週報_/);
+      assert.deepEqual([...w.rows.values()], [['file', '標籤', '原文', '初翻'], ['f', '', '#Name[1]こんにちは'], ['f', '', 'さようなら'], ['f', '', '#Scale[1.2]おはよう']].map((c, k) => (k ? c : c)), JSON.stringify([...w.rows.values()]));
+    }
+    const hoverInsert = async (n, code) => {
+      await rowLoc(n).locator('.c-ja .cd', { hasText: code }).hover();
+      await page.waitForSelector('#tip:visible button:has-text("插入到譯文")');
+      await page.click('#tip button:has-text("插入到譯文")');
+    };
+    await rowLoc(2).locator('textarea').click();
+    await page.keyboard.press('Control+End');
+    assert.equal(await S(() => BC.app.S.rows[2].ghosting && BC.app.S.rows[2].zh === ''), true);
+    await hoverInsert(2, '#Scale[1.2]');
+    assert.equal(await S(() => BC.app.S.rows[2].zh), '#Scale[1.2]', '光標在沒動過的灰色原文裡插入控制碼，只能放進控制碼');
+    await rowLoc(0).locator('textarea').click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.insertText('甲乙丙丁');
+    await page.keyboard.press('Home');
+    await rowLoc(1).locator('.c-ja').click();
+    await rowLoc(2).locator('textarea').click();
+    await hoverInsert(0, '#Name[1]');
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '甲乙丙丁#Name[1]', '插到別的行時插在末尾');
+    // 輸入法選字期間（拼音還沒變成字）：不把拼音當成譯文、右上角的字數不跳；格子裡仍看得到正在打的拼音。
+    // 選定後才存下；取消則恢復原樣。用瀏覽器的調試接口模擬輸入法
+    {
+      const ime = await page.context().newCDPSession(page);
+      const panelCount = async () => (/譯文：[^\n]*?行/.exec(await page.textContent('#panel')) || [''])[0];
+      await rowLoc(0).locator('textarea').click();
+      await page.keyboard.press('Control+End');
+      const before = [await S(() => BC.app.S.rows[0].zh), await panelCount()];
+      for (const text of ['n', 'ni', 'nih', 'niha', 'nihao']) {
+        await ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+        assert.deepEqual([await S(() => BC.app.S.rows[0].zh), await panelCount()], before, '選字期間譯文和字數都不能變（打到 ' + text + '）');
+      }
+      assert.ok((await rowLoc(0).locator('.bd').textContent()).includes('nihao'), '正在打的拼音要看得見');
+      await ime.send('Input.insertText', { text: '你好' });
+      await page.waitForFunction(() => BC.app.S.rows[0].zh === '甲乙丙丁#Name[1]你好');
+      assert.notEqual(await panelCount(), before[1], '選定之後字數才更新');
+      // 灰色原文的空格裡選字又取消：仍然是空格
+      await rowLoc(1).locator('textarea').click();
+      await page.keyboard.press('Control+End');
+      await ime.send('Input.imeSetComposition', { text: 'zai', selectionStart: 3, selectionEnd: 3 });
+      assert.equal(await S(() => BC.app.S.rows[1].zh), '');
+      await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+      await page.waitForFunction(() => !BC.app.S.rows[1].composing);
+      assert.deepEqual(await S(() => [BC.app.S.rows[1].zh, BC.app.S.rows[1].ta.value === BC.app.S.rows[1].ja]), ['', true], '選字取消後灰色原文的格子仍然是空的');
+      // 選字還沒結束就點到別的格子：已經在輸入框裡的內容照正常輸入處理，不會留下沒人管的狀態
+      await ime.send('Input.imeSetComposition', { text: 'jian', selectionStart: 4, selectionEnd: 4 });
+      await rowLoc(2).locator('textarea').click();
+      assert.equal(await S(() => BC.app.S.rows[1].composing), false);
+      await S(() => { if (BC.app.S.rows[1].zh !== '') BC.grid.setZh(BC.app.S.rows[1], ''); });
+      await ime.detach();
+    }
+    // 淡化的樣子：控制碼和注音外殼換成淡色；虛線只給原文列的控制碼
+    {
+      const look = (n, sel) => rowLoc(n).locator(sel).first().evaluate((e) => { const c = getComputedStyle(e); return [c.color, c.textDecorationLine]; });
+      const body = await page.evaluate(() => getComputedStyle(document.querySelector('#grid .row .c-ja')).color);
+      const jaCode = await look(0, '.c-ja .cdc'), zhCode = await look(0, '.c-zh .bd .cd');
+      assert.ok(jaCode[0] !== body && jaCode[1].includes('underline'), '原文列的控制碼：淡色加虛線 ' + jaCode);
+      assert.ok(zhCode[0] !== body && !zhCode[1].includes('underline'), '譯文裡的控制碼：只變淡，沒有線 ' + zhCode);
+    }
+    await page.keyboard.press('Tab');
+    await waitSaved(/已保存/);
+  }
+
   // 六萬行時打開稿件的耗時：同步佔用（界面卡住的時間）、第一屏畫出來、全部行就位
   {
     const perf = await page.evaluate(async () => {
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();   // 光標先離開表格，再換數據
       const A = BC.app.S, keep = A.rows, big = [];
       while (big.length < 60000) for (const r of keep) { if (big.length >= 60000) break; big.push(Object.assign({}, r, { i: big.length, el: null, ta: null, rendered: false })); }
       A.rows = big;
@@ -1564,11 +1912,95 @@ const log = (...a) => console.log('·', ...a);
       while (!big[big.length - 1].el.isConnected) await new Promise((res) => setTimeout(res, 30));
       await new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
       const all = Math.round(performance.now() - t);
-      A.rows = keep;
-      BC.grid.mount(A);
+      window.__keepRows = keep;
       return { rows: big.length, sync, first, all };
     });
     log('六萬行掛載耗時 ms', JSON.stringify(perf));
+    // 六萬行都在頁面裡時佔多少內存（只在 Linux 上讀得到進程的佔用；讀不到就略過）。
+    // 這是測試跑到最後的數字，之前開過的稿件多少還留著一些，比只開一份稿件略高
+    try {
+      const cdp = await browser.newBrowserCDPSession();
+      const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+      const rss = processInfo.filter((p) => p.type === 'renderer').map((p) => { try { return Math.round(+/VmRSS:\s+(\d+)/.exec(fs.readFileSync('/proc/' + p.id + '/status', 'utf8'))[1] / 1024); } catch (e) { return 0; } });
+      const heap = await page.evaluate(() => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null));
+      log('六萬行時的內存 MB', JSON.stringify({ jsHeap: heap, rendererRss: Math.max(0, ...rss) }));
+    } catch (e) { log('六萬行時的內存', '讀不到：' + e.message); }
+    await page.evaluate(() => { const A = BC.app.S; A.rows = window.__keepRows; delete window.__keepRows; BC.grid.mount(A); });
+  }
+  // ---------- 工具本身的新版本：提示、下載、過舊必須更新 ----------
+  {
+    const ver = await page.evaluate(() => BC.config.version);
+    assert.match(ver, /^\d+\.\d+$/, '打包出來的工具要帶版本號');
+    assert.ok((await page.textContent('#dict-info')).includes('工具版本：' + ver), await page.textContent('#dict-info'));
+    const [major, minor] = ver.split('.').map(Number), next = major + '.' + (minor + 1);
+    const REL = '/tool/project/demo/k123/release', GET = '/tool/project/demo/k123/download';
+    const publish = (obj) => { served[REL] = Buffer.from(JSON.stringify(obj)); };
+    const check = () => page.evaluate(() => BC.app.checkRelease());
+    assert.ok(await page.evaluate(() => !!BC.app.remote()), '要有一份帶項目和密鑰的稿件開著');
+    // 後台還沒發佈過、發佈的就是自己這一版、後台連不上：都不提示
+    for (const rel of [{ latest: '', date: '', notes: '', min: '' }, { latest: ver, date: '2026-12-30', notes: '', min: '' }, { latest: ver, date: '', notes: '', min: ver }]) {
+      publish(rel); await check();
+      assert.deepEqual([await page.isVisible('#release-bar'), await page.$$eval('#forced-update', (e) => e.length)], [false, 0], JSON.stringify(rel));
+    }
+    delete served[REL]; await check();
+    served.down = true; await check(); served.down = false;
+    assert.equal(await page.isVisible('#release-bar'), false);
+    // 有新版：一條提示，可以下載，可以關掉；照常能用
+    const NEW = Buffer.from('<!doctype html>\n<meta charset="utf-8">\n<meta name="babacat-version" content="' + next + '|2027-01-02">\n<title>新版</title></html>');
+    served[GET] = NEW;
+    publish({ latest: next, date: '2027-01-02', notes: '修了幾個問題', min: '' }); await check();
+    assert.ok(/工具有新版/.test(await page.textContent('#release-bar')) && (await page.textContent('#release-bar')).includes(next + '（2027-01-02）') && /修了幾個問題/.test(await page.textContent('#release-bar')), await page.textContent('#release-bar'));
+    await page.screenshot({ path: path.join(outDir, 'release_bar.png'), clip: { x: 0, y: 0, width: 1500, height: 160 } });
+    {
+      const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#btn-release-get')]);
+      assert.equal(d.suggestedFilename(), '霸霸組譯稿台_' + next + '.html');
+      const file = path.join(outDir, 'release_new.html');
+      await d.saveAs(file);
+      assert.ok(fs.readFileSync(file).equals(NEW), '下載到的要和後台發佈的一字不差');
+    }
+    // 後台回的不是工具（出錯頁之類）：不保存，說清楚
+    served[GET] = Buffer.from('<html><body>502 Bad Gateway</body></html>');
+    await page.click('#btn-release-get');
+    await page.waitForSelector('.toast.error:has-text("下載到的不是工具文件")');
+    delete served[GET];
+    await page.click('#btn-release-get');
+    await page.waitForSelector('.toast.error:has-text("雲後台上找不到這一版")');
+    served[GET] = NEW;
+    // 後台返回的字段類型不對：不報錯、不提示
+    for (const bad of [{ latest: 12, min: { toString: 1 }, date: {}, notes: [] }, { latest: null, min: null }, [], 'x', { latest: next, min: 3 }]) {
+      publish(bad); await check();
+      assert.equal(await page.$$eval('#forced-update', (e) => e.length), 0, JSON.stringify(bad));
+    }
+    publish({ latest: next, date: '2027-01-02', notes: '修了幾個問題', min: '' }); await check();
+    await page.click('#release-bar .x');
+    await check();
+    assert.equal(await page.isVisible('#release-bar'), false, '關掉之後這次打開期間不再提示');
+    assert.equal(await page.$$eval('#forced-update', (e) => e.length), 0);
+    // 比最低可用版本還舊：關不掉的窗口，表格不能再改
+    // 正在一個格子裡打字、還沒離開：彈窗之前這些字要先寫進進度文件，寫好了才說「已保存」
+    await page.click('#grid .row:not([hidden]) textarea');
+    await page.keyboard.press('End');
+    await page.keyboard.insertText('強更前打的字');
+    const diskText = () => page.evaluate(async () => (await (await BC.app.S.disk.handle.getFile()).text()));
+    assert.ok(!(await diskText()).includes('強更前打的字'), '還沒離開格子，文件裡此時不該有');
+    publish({ latest: next, date: '2027-01-02', notes: '', min: next });
+    await Promise.all([check(), check()]);   // 同時查兩次也只彈一個
+    await page.waitForSelector('#forced-update[open] #forced-saved');
+    assert.equal(await page.$$eval('#forced-update', (e) => e.length), 1);
+    assert.equal(await page.textContent('#forced-update .dlg-body'), '當前版本過舊，必須更新才能繼續使用。※現有進度已保存，更新後使用同一存檔文件夾即可繼續。');
+    assert.ok((await diskText()).includes('強更前打的字'), '說「已保存」時進度文件裡必須已經有剛打的字');
+    assert.equal(await page.isVisible('#btn-forced-save'), false);
+    for (let k = 0; k < 4; k++) await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    assert.deepEqual(await page.evaluate(() => { const ta = document.querySelector('#grid .row:not([hidden]) textarea'); if (ta) ta.focus(); return [document.getElementById('forced-update').open, !!ta && document.activeElement === ta, document.querySelectorAll('#forced-update .x').length]; }), [true, false, 0], '窗口關不掉、沒有關閉鈕、表格點不進去');
+    await check();
+    assert.equal(await page.$$eval('#forced-update', (e) => e.length), 1, '不會重複彈');
+    {
+      const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#btn-forced-get')]);
+      assert.equal(d.suggestedFilename(), '霸霸組譯稿台_' + next + '.html');
+    }
+    await page.screenshot({ path: path.join(outDir, 'release_forced.png') });
+    log('新版本', '目前 ' + ver + '；提示、下載、強制更新都驗過');
   }
   log('錯誤', errors);
   await browser.close();

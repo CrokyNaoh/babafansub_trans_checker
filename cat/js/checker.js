@@ -5,6 +5,63 @@
 
   const clean = (s) => s.replace(/\r\n/g, '').replace(/\n/g, '').replace(/\u3000/g, '');
 
+  // ---------- 控制碼與注音標記 ----------
+  // 控制碼：寫在文本裡、遊戲用來控制顯示的代碼，如 #Name[1]、#Color[23]、#Scale[1.2]（# + 英文字母 + 方括號裡一個數字）。
+  // 注音標記：#Ruby[本體,讀音] 或 [本體'讀音]（半角括號、半角逗號或撇號）。
+  // 它們不算字數（注音只算本體）、不參與「相同／相似原文」的比對；術語照舊用原樣的完整文字判斷。
+  // 注音的本體和讀音都不能跨行；[本體'讀音] 的讀音不能是空的、裡面不能再有撇號（免得把普通的方括號句子認成注音）
+  const MARKUP = /#Ruby\[([^\[\],\n]*),([^\[\]\n]*)\]|\[([^\[\]'\n]+)'([^\[\]'\n]+)\]|#[A-Za-z]+\[-?\d+(?:\.\d+)?\]/g;
+  /** 文本裡的控制碼和注音標記：[{ s, e, kind: 'code', text } | { s, e, kind: 'ruby', bs, be }]（bs、be 是本體的範圍） */
+  function scanMarkup(text) {
+    const out = [];
+    if (!text || (text.indexOf('#') < 0 && text.indexOf('[') < 0)) return out;
+    MARKUP.lastIndex = 0;
+    for (let m = MARKUP.exec(text); m; m = MARKUP.exec(text)) {
+      const s = m.index, e = s + m[0].length;
+      if (m[1] !== undefined) out.push({ s, e, kind: 'ruby', bs: s + 6, be: s + 6 + m[1].length });
+      else if (m[3] !== undefined) out.push({ s, e, kind: 'ruby', bs: s + 1, be: s + 1 + m[3].length });
+      else out.push({ s, e, kind: 'code', text: m[0] });
+    }
+    return out;
+  }
+  /** 去掉控制碼、注音只留本體：算字數和比對重複時用的文字 */
+  function plain(text) {
+    const found = scanMarkup(text);
+    if (!found.length) return text || '';
+    let out = '', at = 0;
+    for (const f of found) { out += text.slice(at, f.s) + (f.kind === 'ruby' ? text.slice(f.bs, f.be) : ''); at = f.e; }
+    return out + text.slice(at);
+  }
+  /** 「相同原文」的比對用：去掉控制碼、注音只留本體，再去掉換行和全角空格。譯文是否一致也用它比 */
+  const sameKey = (text) => clean(plain(text || ''));
+  /** 「相似」的比對用：在上面的基礎上再去掉「」『』【】 */
+  const looseKey = (text) => sameKey(text).replace(/[「」『』【】]/g, '');
+  /** 顯示用的標記：控制碼整個、注音標記的外殼和讀音（本體不標） */
+  function markupMarks(text) {
+    const marks = [];
+    for (const f of scanMarkup(text)) {
+      if (f.kind === 'code') marks.push({ s: f.s, e: f.e, type: 'code', tip: '控制碼 ' + f.text + '（不算字數）', code: f.text });
+      else {
+        if (f.bs > f.s) marks.push({ s: f.s, e: f.bs, type: 'ruby', tip: '注音標記（只有中間的本體算字數）' });
+        if (f.e > f.be) marks.push({ s: f.be, e: f.e, type: 'ruby', tip: '注音標記（只有中間的本體算字數）' });
+      }
+    }
+    return marks;
+  }
+  /** 文本裡的控制碼，依出現的先後、不重複 */
+  const codesOf = (text) => [...new Set(scanMarkup(text).filter((f) => f.kind === 'code').map((f) => f.text))];
+  /** 控制碼個數的檢查：譯文裡每一種控制碼的個數要和原文一樣（注音標記不查）。zh 為空時不檢查 */
+  function checkCodes(ja, zh) {
+    if (!zh) return [];
+    const count = (text) => { const m = new Map(); for (const f of scanMarkup(text)) if (f.kind === 'code') m.set(f.text, (m.get(f.text) || 0) + 1); return m; };
+    const a = count(ja), b = count(zh), bad = [];
+    for (const code of new Set([...a.keys(), ...b.keys()])) {
+      const x = a.get(code) || 0, y = b.get(code) || 0;
+      if (x !== y) bad.push(code + ' 原文 ' + x + ' 個、譯文 ' + y + ' 個');
+    }
+    return bad.length ? ['控制碼個數和原文不一致：' + bad.join('；')] : [];
+  }
+
   /** 按首字索引的詞表：find(text) 返回命中詞的下標（依原順序） */
   function wordIndex(words) {
     const byFirst = new Map();
@@ -131,6 +188,7 @@
       if (/[\u3041-\u3096\u30a1-\u30fa]/.test(ch)) marks.push({ s: p, e: next, type: 'kana', tip: '殘留假名' });
       prev = ch; prevAt = p; p = next;
     }
+    for (const m of markupMarks(text)) marks.push(m);
     return marks;
   }
 
@@ -198,6 +256,7 @@
         allIndexes(out, t.word, (p) => marks.push(Object.assign(span(p, t.word.length), { type: 'trans', tip: '易塞翻詞　' + t.word + '：' + t.desc })));
       }
     }
+    for (const m of markupMarks(ja)) marks.push(m);
     return { marks, terms, trans };
   }
 
@@ -209,11 +268,13 @@
     for (const ch of s) w += ch.codePointAt(0) < 0x80 || (ch >= '\uff61' && ch <= '\uff9f') ? 0.5 : 1;
     return w;
   }
+  /** 算字數用的寬度：控制碼不算，注音標記只算本體 */
+  const textWidth = (s) => width(plain(s));
   /** 行數、最長一行的寬度、整格寬度 */
   function measure(s) {
     if (!s) return { lines: 0, maxLine: 0, total: 0 };
-    const lines = s.split('\n');
-    return { lines: lines.length, maxLine: Math.max(...lines.map((l) => width(l.replace(/^ +| +$/g, '')))), total: width(s) };
+    const lines = plain(s).split('\n');
+    return { lines: lines.length, maxLine: Math.max(...lines.map((l) => width(l.replace(/^ +| +$/g, '')))), total: width(lines.join('\n')) };
   }
 
   const wrapped = (s, a, b) => s.length >= 2 && s[0] === a && s[s.length - 1] === b;
@@ -230,10 +291,10 @@
     if (o.sameLines && jl.length !== zl.length) out.push('行數不對：原文 ' + jl.length + ' 行，譯文 ' + zl.length + ' 行');
     if (o.lineLimit) {
       const over = [];
-      zl.forEach((l, i) => { const w = width(l.replace(/^ +| +$/g, '')); if (w > o.lineLimit) over.push('第 ' + (i + 1) + ' 行 ' + w + ' 字'); });
+      zl.forEach((l, i) => { const w = textWidth(l.replace(/^ +| +$/g, '')); if (w > o.lineLimit) over.push('第 ' + (i + 1) + ' 行 ' + w + ' 字'); });
       if (over.length) out.push('單行字數超過：' + over.join('、') + '，上限 ' + o.lineLimit);
     }
-    if (o.limit && width(zh) > o.limit) out.push('單格字數超過：整格 ' + width(zh) + ' 字，上限 ' + o.limit);
+    if (o.limit && textWidth(zh) > o.limit) out.push('單格字數超過：整格 ' + textWidth(zh) + ' 字，上限 ' + o.limit);
     if ((wrapped(ja, '「', '」') || wrapped(ja, '『', '』')) && !wrapped(zh, '「', '」')) out.push('前後缺引號');
     if (wrapped(ja, '（', '）') && !wrapped(zh, '（', '）')) out.push('前後缺括號');
     if (o.sameLines) {
@@ -263,5 +324,5 @@
     return segs;
   }
 
-  BC.checker = { compile, compileTerms, hints, checkZh, checkJa, termHits, checkFormat, measure, width, segments, fixChoices, clean };
+  BC.checker = { compile, compileTerms, hints, checkZh, checkJa, termHits, checkFormat, checkCodes, measure, width, textWidth, segments, fixChoices, clean, scanMarkup, plain, sameKey, looseKey, markupMarks, codesOf };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

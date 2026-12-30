@@ -4,28 +4,38 @@ body[data-theme="b"] {
   --line: #d3d8df; --cell-line: #d3d8df; --ink: #16191f; --ink-2: #30363f; --muted: #6f7885; --accent: #1e7145; --btn: #ffffff; --btn-line: #c9ced6; --active-row: #fffbe6;
   --err: #d92d3a; --warn: #c96a00; --term: #2468d8; --trans: #7b4fc9; --ok: #1e7145; --hl: #ffe476; --hl2: #a6ebc4; --del-bg: #ffe0dd; --del: #a1281d; --ghost: #a3abb8; --note: #b45f06; --box-proof: #e0aa00; --box-review: #2fa866;
   --radius: 3px; --pad-y: 5px; --pad-x: 9px; --font: 14.5px; --shadow: 0 0 0 1px #c9ced6; --gap: 8px; --tip: #23272e;
-  --easy: #0b7f86; --miss: #c96a00; --tip-bg: #ffffff; --tip-ink: #16191f; --tip-line: #c9ced6; --on-accent: #ffffff;
+  --easy: #0b7f86; --miss: #c96a00; --tip-bg: #ffffff; --tip-ink: #16191f; --tip-line: #c9ced6; --on-accent: #ffffff; --cd: #93a0b5; --cd-ghost: #8194b4;
 }
 body[data-theme="a"] {
   --bg: #f6f6f8; --chrome: #ffffff; --chrome-ink: #1c1c21; --chrome-line: #ececf0; --surface: #ffffff; --row-a: #ffffff; --row-b: #f4f4f7; --head: #fafafb; --gutter: transparent; --st-bg: transparent;
   --line: #e9e9ee; --cell-line: transparent; --ink: #1c1c21; --ink-2: #4a4a55; --muted: #9494a0; --accent: #e0527a; --btn: #ffffff; --btn-line: #e3e3ea; --active-row: #fdeef3;
   --err: #d92d3a; --warn: #c96a00; --term: #2468d8; --trans: #7b4fc9; --ok: #16a063; --hl: #ffe476; --hl2: #a6ebc4; --del-bg: #ffe0dd; --del: #a1281d; --ghost: #b4b4bf; --note: #b45f06; --box-proof: #e6b400; --box-review: #2fa866;
   --radius: 12px; --pad-y: 9px; --pad-x: 14px; --font: 14.5px; --shadow: 0 1px 2px rgba(20, 20, 40, .05), 0 8px 24px rgba(20, 20, 40, .06); --gap: 12px; --tip: #23272e;
-  --easy: #0b7f86; --miss: #c96a00; --tip-bg: #ffffff; --tip-ink: #1c1c21; --tip-line: #dcdce4; --on-accent: #ffffff;
+  --easy: #0b7f86; --miss: #c96a00; --tip-bg: #ffffff; --tip-ink: #1c1c21; --tip-line: #dcdce4; --on-accent: #ffffff; --cd: #93a0b5; --cd-ghost: #8194b4;
 }
+/* 暗色外觀裡錯詞的紅和易錯字的青綠原來是 #ff6b74、#4fd1c5，在深色底上太跳（用戶 2026-12-29）。
+   現在用對比頁的第 5 種：紅 #dd7c82，青綠改成偏灰的藍綠 #7aa7b8。用戶說也可以的另一種是紅 #dd7c82 配青綠 #6b9d98 */
 body[data-theme="c"] {
   --bg: #131418; --chrome: #1a1c22; --chrome-ink: #e9e9ee; --chrome-line: #262931; --surface: #1a1c22; --row-a: #1a1c22; --row-b: #20232a; --head: #16181d; --gutter: #16181d; --st-bg: transparent;
   --line: #2a2d36; --cell-line: #2a2d36; --ink: #e9e9ee; --ink-2: #b9bbc6; --muted: #7f8290; --accent: #ff7aa2; --btn: #23262e; --btn-line: #30343e; --active-row: #2b2430;
-  --err: #ff6b74; --warn: #ffa94d; --term: #6ea8ff; --trans: #b69cff; --ok: #3ecf8e; --hl: rgba(255, 214, 10, .32); --hl2: rgba(62, 207, 142, .3); --del-bg: rgba(255, 107, 116, .2); --del: #ff9aa0; --ghost: #5d606c; --note: #ffa94d; --box-proof: #b98f00; --box-review: #2a8f58;
+  --err: #dd7c82; --warn: #ffa94d; --term: #6ea8ff; --trans: #b69cff; --ok: #3ecf8e; --hl: rgba(255, 214, 10, .32); --hl2: rgba(62, 207, 142, .3); --del-bg: rgba(255, 107, 116, .2); --del: #ff9aa0; --ghost: #5d606c; --note: #ffa94d; --box-proof: #b98f00; --box-review: #2a8f58;
   --radius: 8px; --pad-y: 8px; --pad-x: 12px; --font: 14.5px; --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .35); --gap: 10px; --tip: #000;
-  --easy: #4fd1c5; --miss: #ffa94d; --tip-bg: #2a2e38; --tip-ink: #e9e9ee; --tip-line: #3d424e; --on-accent: #1a1c22; color-scheme: dark;
+  --easy: #7aa7b8; --miss: #ffa94d; --tip-bg: #2a2e38; --tip-ink: #e9e9ee; --tip-line: #3d424e; --on-accent: #1a1c22; --cd: #717e96; --cd-ghost: #7787a6; color-scheme: dark;
 }
 body { --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--surface)); --accent-line: color-mix(in srgb, var(--accent) 45%, var(--surface)); }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; font: var(--font)/1.6 "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", sans-serif; color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
-[lang=ja] { font-family: "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "Microsoft JhengHei", sans-serif; }
+/* 日文（原文列、術語和相似句裡的原文）和譯文用同一個中文字體：假名全角等寬，標點居中，\ 這類半角符號兩邊長得一樣，
+   對照時不會被字體誤導（Windows 的日文字體會把反斜線畫成日元符號；用戶 2026-12-29 定的）。
+   只有一個例外：日文的長破折號「―」(U+2015) 在中文字體裡被畫在字的頂端，像上劃線。所以另立一個只管這一個字符的字體名，
+   指向日文字體，排在最前面。以後再發現別的符號畫錯位置，把它的編碼加進 unicode-range 就行。
+   譯文列故意不這樣處理：譯文裡誤用了「―」就該看起來不對（錯詞庫也會把它標紅）。灰色原文顯示在譯文格裡，那裡的「―」因此也在頂端。
+   電腦上沒有這幾個日文字體時，這條規則自動失效，「―」退回中文字體的畫法，不會缺字 */
+@font-face { font-family: "BC Ja Dash"; src: local("Yu Gothic UI"), local("Yu Gothic"), local("Meiryo"), local("MS Gothic"), local("Noto Sans CJK JP"); unicode-range: U+2015; }
+@font-face { font-family: "BC Ja Dash"; font-weight: 700; src: local("Yu Gothic UI Bold"), local("Yu Gothic Bold"), local("Meiryo Bold"), local("MS Gothic"), local("Noto Sans CJK JP Bold"); unicode-range: U+2015; }
+[lang=ja] { font-family: "BC Ja Dash", "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", sans-serif; }
 button, select, input, textarea { font: inherit; color: inherit; }
 svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
 button { border: 1px solid var(--btn-line); background: var(--btn); border-radius: max(3px, calc(var(--radius) - 2px)); padding: 3px 11px; cursor: pointer; transition: background .12s, border-color .12s; }
@@ -54,6 +64,20 @@ select, input[type=text], input[type=url], input[type=number], input[type=search
 #bar .proj #proj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge { font-size: 12px; font-weight: 700; padding: 0 8px; border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--accent); color: var(--on-accent); line-height: 1.7; flex: none; }
 .badge[hidden] { display: none; }
+/* 階段的牌子：四個階段四種顏色（用戶 2026-12-29 選的 C2）。校對的橙黃、回看的綠和「校對改過」「回看改過」外框的顏色同一路 */
+.badge.st-first { background: #2f6fb5; color: #fff; }
+.badge.st-proof { background: #c98a00; color: #fff; }
+.badge.st-review { background: #1e7145; color: #fff; }
+.badge.st-unify { background: #a4473c; color: #fff; }
+body[data-theme="c"] .badge.st-first { background: #3f7fc4; }
+body[data-theme="c"] .badge.st-proof { background: #b98f00; }
+body[data-theme="c"] .badge.st-review { background: #2f8f5d; }
+body[data-theme="c"] .badge.st-unify { background: #b8574b; }
+.wd-item .badge { margin-left: 8px; vertical-align: 1px; }
+/* 「我的稿件」裡目前打開的那一份：左邊一條色條、淡底色，右側一行小字 */
+.list .item.cur { margin: 0 -16px; padding-left: 16px; padding-right: 16px; background: var(--accent-soft); box-shadow: inset 4px 0 0 var(--accent); }
+.list .item .cur-text { flex: none; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.list .item .cur-text i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 5px; vertical-align: 1px; }
 .caret { display: inline-block; border: 4px solid transparent; border-top-color: currentColor; transform: translateY(2px); opacity: .6; }
 .tb { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px; border-color: transparent; background: transparent; font-size: 13.5px; }
 .tb[hidden] { display: none; }
@@ -63,6 +87,15 @@ select, input[type=text], input[type=url], input[type=number], input[type=search
 .item.mt input { width: 150px; height: 28px; padding: 0 8px; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--btn); color: var(--ink); }
 .tb.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
 .tools { gap: 2px; padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--chrome-line); }
+/* 工具有新版時掛在頂欄下面的一條提示；過舊必須更新時的窗口 */
+#release-bar { display: flex; align-items: center; gap: 10px; padding: 5px 14px; background: color-mix(in srgb, var(--term) 14%, var(--surface)); border-bottom: 1px solid color-mix(in srgb, var(--term) 40%, var(--surface)); font-size: 13px; color: var(--ink); }
+#release-bar[hidden] { display: none; }
+#release-bar .rb-notes { color: var(--ink-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#release-bar .x { margin-left: auto; border: 0; background: none; font-size: 16px; line-height: 1; cursor: pointer; color: var(--muted); }
+dialog.dlg.forced .dlg-body { max-width: 440px; line-height: 1.8; }
+dialog.dlg.forced .muted { margin-top: 6px; }
+dialog.dlg.forced .forced-warn { margin-top: 6px; color: var(--err); font-weight: 700; }
+dialog.dlg.forced #btn-forced-save[hidden] { display: none; }
 .only-proj, .only-proj-block { display: none; }
 body.has-proj .only-proj { display: inline-flex; }
 body.has-proj .only-proj-block { display: flex; }
@@ -198,7 +231,7 @@ footer.retry { color: #8a4b00; background: #fff1d6; font-weight: 700; cursor: po
 
 /* 表格：行號列像 Excel 的行標題，原文和譯文中間是狀態列 */
 .row { display: grid; grid-template-columns: 36px 64px minmax(0, 1fr) 68px minmax(0, 1fr); border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 40px; background: var(--row-a); }
-.stage-review .row { grid-template-columns: 36px 64px minmax(0, 1fr) 68px minmax(0, 1fr) minmax(0, 1fr); }
+.stage-review .row, .stage-unify .row { grid-template-columns: 36px 64px minmax(0, 1fr) 68px minmax(0, 1fr) minmax(0, 1fr); }
 .row > div { border-right: 1px solid var(--cell-line); min-width: 0; }
 .row > div:last-child { border-right: 0; }
 .row[hidden] { display: none; }
@@ -207,6 +240,44 @@ footer.retry { color: #8a4b00; background: #fff1d6; font-weight: 700; cursor: po
 #grid-head { overflow: hidden; scrollbar-gutter: stable; }
 .row.head > div { padding: 5px 8px; font-size: 12.5px; color: inherit; background: none; font-family: inherit; }
 .row.active { background: var(--active-row); }
+/* 顏色名對應的顏色（統一階段的行號色條、顏色小色塊）：元素帶 rc 類，兩套色值由 BC.ui.tint 設好，這裡按外觀取用。
+   認不出的名字（unknown）不猜顏色，畫成灰色斜紋、空隙透明（用戶 2026-12-30 選的 1c） */
+.rc { --rc: var(--rc-l); }
+body[data-theme="c"] .rc { --rc: var(--rc-d); }
+.c-no.rc { box-shadow: inset 4px 0 0 var(--rc); }
+.c-no.rc.unknown { box-shadow: none; background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px) left top / 4px 100% no-repeat, var(--gutter); }
+.row.active .c-no.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px) left top / 4px 100% no-repeat, color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+i.csw { display: inline-block; flex: none; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; vertical-align: -1px; }
+i.csw.rc { background: var(--rc); }
+i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px); }
+.chip-btn.on i.csw { box-shadow: 0 0 0 1px var(--on-accent); }
+.color-chip { display: inline-flex; align-items: center; white-space: nowrap; }
+/* 行號列頭的篩選小窗：file（帶輸入框，可能有幾百個）和顏色（只在統一階段） */
+.row.head > .hn { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.row.head > .hn:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.row.head > .hn svg.i { width: 12px; height: 12px; opacity: .55; }
+.row.head > .hn.on { color: var(--accent); background: var(--accent-soft); }
+.row.head > .hn.on svg.i { opacity: 1; fill: currentColor; }
+.col-pop.no-pop:focus { outline: none; }
+.col-pop.no-pop { overflow-y: auto; display: block; width: 250px; padding: 8px; font-size: 13px; color: var(--tip-ink); }
+.no-pop .np-sec + .np-sec { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--tip-line); }
+.no-pop h5 { margin: 0 0 4px; font-size: 12px; color: var(--muted); font-weight: 700; }
+.no-pop .col-filter { display: block; width: 100%; margin-bottom: 4px; }
+.no-pop .np-list { max-height: 230px; overflow-y: auto; }
+.no-pop #np-colors { max-height: none; }
+.no-pop .np-item { display: flex; align-items: center; width: 100%; padding: 2px 6px; border: 0; border-radius: 3px; background: none; color: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.no-pop .np-item:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.no-pop .np-item.on { background: var(--accent-soft); font-weight: 700; }
+.no-pop .np-item small { margin-left: auto; padding-left: 10px; color: var(--muted); font-weight: 400; }
+.no-pop .np-more { padding: 2px 6px; font-size: 12px; color: var(--muted); }
+.no-pop #np-clear { display: block; margin: 8px auto 0; }
+.no-pop #np-clear:disabled { visibility: hidden; }
+/* 右側面板「各階段的稿」（統一階段） */
+#panel .ver { display: flex; gap: 4px; align-items: baseline; margin: 3px 0; }
+#panel .ver .old-label { flex: none; }
+#panel .ver.now .old-label { background: var(--accent); color: var(--on-accent); }
+#panel .ver-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#panel .ver-by { margin: 0 0 2px; font-size: 12px; color: var(--muted); }
 .c-no.long { font-size: 10.5px; letter-spacing: -.3px; }
 .c-no { padding: var(--pad-y) 1px; overflow: hidden; font-size: 12px; color: var(--muted); background: var(--gutter); text-align: center; font-variant-numeric: tabular-nums; }
 .row.active .c-no { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); color: var(--accent); font-weight: 700; }
@@ -249,7 +320,7 @@ footer.retry { color: #8a4b00; background: #fff1d6; font-weight: 700; cursor: po
 .row.locked .c-zh textarea { cursor: not-allowed; }
 /* 校對、回看改過的格子：彩色外框 + 舊版文字條 + 螢光筆式底色 */
 .stage-proof .c-zh.changed, .c-proof.changed { box-shadow: inset 0 0 0 2px var(--box-proof); }
-.stage-review .c-zh.changed { box-shadow: inset 0 0 0 2px var(--box-review); }
+.stage-review .c-zh.changed, .stage-unify .c-zh.changed { box-shadow: inset 0 0 0 2px var(--box-review); }
 .old { padding: 4px var(--pad-x) 3px; font-size: 12.5px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; border-bottom: 1px dashed var(--line); }
 .old[hidden] { display: none; }
 .old-label { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px; background: var(--line); color: var(--ink-2); font-size: 11px; font-weight: 700; }
@@ -259,6 +330,15 @@ footer.retry { color: #8a4b00; background: #fff1d6; font-weight: 700; cursor: po
 
 /* 標色：只改顏色、底色與底線，不改字寬，底層文字才能和輸入框對齊 */
 /* 有顏色的字加粗一點：微軟正黑體筆畫細，彩色的字顯得淡。用描邊而不是字重，字寬不變，兩層文字才對得齊 */
+/* 控制碼（#Name[1] 這類）整個、注音標記的外殼和讀音：用很淡的藍灰色，表示「這不是正文、不算字數」。
+   只換顏色、加底線，不能動字體、粗細、字號：譯文格的兩層要逐字對齊。寫在各種檢查標記的前面，疊在一起時錯詞的紅色等照樣生效。
+   每套外觀、灰色原文裡各用各的顏色（--cd／--cd-ghost）：灰色原文本身就是灰的，再淡就看不見，所以那裡反而略深一點。
+   用戶 2026-12-29 在對比頁裡定的是「E：很淡的藍灰」。另一個他也覺得可以的是「B：暖灰」，要換時把四個值改成：
+     默認和淺色圓角 --cd: #a39684; --cd-ghost: #a08a6c;　暗色 --cd: #8f8574; --cd-ghost: #8a7d68; */
+.cd { color: var(--cd); }
+.c-zh.ghost .cd { color: var(--cd-ghost); }
+/* 虛線只給原文列的控制碼：只有它可以把鼠標移上去、點「插入到譯文」。有虛線＝可以點 */
+.c-ja .cdc { text-decoration: underline dotted var(--cd); text-underline-offset: 4px; }
 .c-zh .mk-err, .c-zh .mk-kana, .c-zh .mk-warn, .c-zh .mk-rep { -webkit-text-stroke: .3px currentColor; }
 .mk-err { color: var(--err); text-decoration: underline solid var(--err); text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
 .mk-kana { color: var(--err); text-decoration: underline wavy var(--err); }

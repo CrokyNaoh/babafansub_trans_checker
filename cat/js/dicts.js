@@ -10,6 +10,7 @@
     tag: ['標籤', '话者', '話者', '角色'],
     dup: ['重複標記'],
     file: ['file', '路線', '文件'],
+    review: ['回看留檔'],
     proof: ['校對留檔'],
     first: ['初翻留檔'],
     note: ['備註', '备注', 'note'],
@@ -50,11 +51,11 @@
    */
   function detectCols(header) {
     const byName = {};
-    for (const k of ['ja', 'zh', 'color', 'tag', 'dup', 'file', 'proof', 'first', 'note']) byName[k] = find(header, k);
+    for (const k of ['ja', 'zh', 'color', 'tag', 'dup', 'file', 'review', 'proof', 'first', 'note']) byName[k] = find(header, k);
     // 現在的派發表格只有一列備註，就是 D 列（表頭寫「備註」或沿用「重複標記」都可以）：派發的標記和大家寫的備註都在這裡。
     // 舊表格兩列都有時照舊：「重複標記」只讀，「備註」可寫
     if (byName.note < 0 && byName.dup >= 0) { byName.note = byName.dup; byName.dup = -1; }
-    const extra = { proof: byName.proof, first: byName.first, note: byName.note };
+    const extra = { review: byName.review, proof: byName.proof, first: byName.first, note: byName.note };
     if (byName.ja >= 0 && byName.zh >= 0) return Object.assign(byName, { named: true });
     if (header.length <= 3) return Object.assign({ ja: 0, zh: 1, color: -1, tag: -1, dup: -1, file: -1 }, extra, { named: false });
     return Object.assign({ ja: 4, zh: 5, color: 1, tag: 2, dup: 3, file: 0 }, extra, { named: false });

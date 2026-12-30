@@ -41,6 +41,7 @@
     }
     if (row.zm.some((m) => m.type === 'kana')) items.push(h('div', { class: 'issue err' }, '殘留假名'));
     for (const f of row.fmt) items.push(h('div', { class: 'issue fmt' }, f));
+    for (const f of row.codeErr || []) items.push(h('div', { class: 'issue fmt' }, f));
     return items.length ? section('檢查', items) : null;
   }
 
@@ -48,12 +49,14 @@
   function dupList(row) {
     const others = BC.grid.dupOthers(row);
     if (!others.length) return null;
-    const differs = (o) => row.zh !== '' && o.zh !== '' && o.zh !== row.zh;
+    const differs = (o) => row.zh !== '' && o.zh !== '' && !BC.grid.sameZh(o.zh, row.zh);
     const sorted = others.slice().sort((a, b) => differs(b) - differs(a) || a.i - b.i).slice(0, 8);
     return section('相同原文的其他行（共 ' + others.length + ' 行）', sorted.map((o) => h('div', { class: 'sim' + (differs(o) ? ' conflict' : '') },
       h('div', { class: 'sim-head' }, h('b', { class: differs(o) ? '' : 'full' }, differs(o) ? '譯文不同' : o.zh === '' ? '未翻譯' : row.zh === '' ? '已翻譯' : '譯文相同'),
         btn('link', '第 ' + o.r + ' 行', () => BC.app.jumpTo(o.i), '跳到這一行'),
         o.zh !== '' && o.zh !== row.zh && !row.lock ? btn('mini', '套用', () => BC.grid.setZh(row, o.zh)) : null),
+      // 原文不是一字不差（差在換行、全角空格、控制碼、注音讀音）時把它也列出來，免得不知道為什麼算相同
+      o.ja !== row.ja ? h('div', { class: 'sim-ja', lang: 'ja' }, o.ja) : null,
       h('div', { class: 'sim-zh' }, o.zh || '（空）'))));
   }
 
@@ -70,13 +73,12 @@
     const show = (hits) => {
       box.textContent = '';
       if (!hits.length) { box.append(h('div', { class: 'muted' }, '沒有相似度 60% 以上的句子')); return; }
-      const q = BC.tm.norm(row.ja);
       hits.forEach((hit, k) => {
         box.append(h('div', { class: 'sim' },
           h('div', { class: 'sim-head' }, h('b', { class: hit.score === 1 ? 'full' : '' }, pct(hit.score)),
             hit.row != null ? btn('link', hit.src, () => BC.app.jumpTo(hit.row), '跳到這一行') : h('span', { class: 'muted' }, hit.src),
             row.lock ? null : btn('mini', '套用', () => BC.grid.setZh(row, hit.zh), 'Ctrl+' + (k + 1))),
-          h('div', { class: 'sim-ja', lang: 'ja' }, hit.score === 1 ? hit.ja : BC.tm.diff(q, hit.ja).map((p) => (p.diff ? h('mark', null, p.text) : p.text))),
+          h('div', { class: 'sim-ja', lang: 'ja' }, hit.score === 1 ? hit.ja : BC.tm.diff(row.ja, hit.ja).map((p) => (p.diff ? h('mark', null, p.text) : p.text))),
           h('div', { class: 'sim-zh' }, hit.zh)
         ));
       });
@@ -87,7 +89,7 @@
     const my = ++seq;
     setTimeout(() => {
       if (my !== seq) return;
-      row.hits = S.tm.query(row.ja, { min: 0.6, limit: 6, skip: (e) => e === row.tmEntry });
+      row.hits = S.tm.query(row.ja, { min: 0.6, limit: 6, skip: (e) => e === row.tmEntry || (e.row != null && S.rows[e.row] && S.rows[e.row].dk === row.dk && row.dk !== '') });   // 已經列在「相同原文」裡的不重複列
       row.hitStamp = S.tmStamp;
       show(row.hits);
     }, 0);
@@ -109,6 +111,28 @@
     return section('歷史版本', btn('link', '顯示這一行的修改記錄', show), box);
   }
 
+  /**
+   * 統一階段：選中一行時列出各階段的稿（初翻、校對、回看、現在）。每一稿相對前一稿改動的字有底色，
+   * 和前一稿一樣的只寫「和××相同」。初翻的上方寫這一行的負責顏色（單獨一行，不佔稿子的寬度）。
+   */
+  function versions(row) {
+    if ((S.proj.stage || 'first') !== 'unify') return null;
+    const list = [['初翻', row.v1], ['校對', row.v2], ['回看', row.v3], ['現在', row.zh]];
+    const lines = list.map(([name, text], k) => {
+      const prev = k ? list[k - 1] : null;
+      const body = h('div', { class: 'ver-text' });
+      if (text === '') { body.classList.add('muted'); body.textContent = k === 3 ? '（空白）' : '（沒有' + name + '稿）'; }
+      else if (prev && prev[1] === text) { body.classList.add('muted'); body.textContent = '和' + prev[0] + '相同'; }
+      else if (prev && prev[1] !== '') {
+        for (const seg of BC.tm.diff(prev[1], text)) {
+          body.append(seg.diff ? h('span', { class: k === 3 ? 'hl-review' : 'hl-proof' }, seg.text) : seg.text);
+        }
+      } else body.textContent = text;
+      return h('div', { class: 'ver' + (k === 3 ? ' now' : '') }, h('span', { class: 'old-label' }, name), body);
+    });
+    return section('各階段的稿', row.color ? h('div', { class: 'ver-by' }, BC.ui.colorChip(row.color)) : null, lines);
+  }
+
   function render(row) {
     if (!el) return;
     // 正在寫備註時，別處引起的重畫不能打斷輸入：重畫後把焦點放回備註框
@@ -128,6 +152,7 @@
         row.lock ? null : btn('mini', '複製原文到譯文', () => BC.grid.setZh(row, row.ja), 'Ctrl+Insert'),
         btn('mini', row.lock ? '解鎖這一行' : '鎖定這一行', () => BC.grid.toggleLock(row), 'Ctrl+L')),
       row.lock ? h('div', { class: 'lock-note' }, '已鎖定，解鎖後才能修改。') : null,
+      versions(row),
       issueList(row),
       // 長度固定的放前面（備註、歷史版本、術語），會很長的列表（相同原文的其他行、相似句）放後面
       noteBox(row),

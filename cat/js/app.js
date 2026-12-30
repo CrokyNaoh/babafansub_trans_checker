@@ -32,11 +32,11 @@
   let backupFailed = false;   // 最近一次寫瀏覽器備份失敗：此時備份比界面上的內容舊
 
   // 一行要保存的內容：zh 目前的譯文；zh0 導入時的譯文（校對、回看時用來比對差異）；v1 初翻留檔、v2 校對留檔（導入時的內容）；note 備註；lock 鎖定
-  const plain = (row) => ({ r: row.r, ja: row.ja, zh: row.zh, zh0: row.zh0, v1: row.v1, v2: row.v2, note: row.note, note0: row.note0, lock: !!row.lock, tag: row.tag, dup: row.dup, file: row.file, ref: row.ref });
+  const plain = (row) => ({ r: row.r, ja: row.ja, zh: row.zh, zh0: row.zh0, v1: row.v1, v2: row.v2, v3: row.v3, note: row.note, note0: row.note0, lock: !!row.lock, tag: row.tag, dup: row.dup, file: row.file, ref: row.ref, color: row.color });
   const record = (pid) => (row) => Object.assign({ pid, i: row.i }, plain(row));
   const str = (v) => (v == null ? '' : String(v));
   // 每一行都記著自己屬於哪份稿件，保存時據此核對，不會寫進別的稿件
-  const runtime = (pid) => (r, i) => ({ pid, i, r: r.r, ja: str(r.ja), zh: str(r.zh), zh0: str(r.zh0), v1: str(r.v1), v2: str(r.v2), note: str(r.note), note0: str(r.note0), lock: !!r.lock, tag: str(r.tag), dup: str(r.dup), file: str(r.file), ref: str(r.ref) });
+  const runtime = (pid) => (r, i) => ({ pid, i, r: r.r, ja: str(r.ja), zh: str(r.zh), zh0: str(r.zh0), v1: str(r.v1), v2: str(r.v2), v3: str(r.v3), note: str(r.note), note0: str(r.note0), lock: !!r.lock, tag: str(r.tag), dup: str(r.dup), file: str(r.file), ref: str(r.ref), color: str(r.color) });
 
   /** 加載、同步期間鎖住表格（鼠標和鍵盤都不能操作），避免在數據替換的瞬間打字 */
   function lockUi(on) {
@@ -286,7 +286,7 @@
     const proj = S.proj, rev = (proj.rev || 0) + 1;
     // 進度文件裡沒有的列（舊版文件，或在 Excel 裡被刪掉）沿用目前的內容，不當成被清空
     const has = new Set(data.fields || []);
-    const keep = ['zh0', 'v1', 'v2', 'note', 'note0', 'lock', 'tag', 'dup', 'file', 'ref'].filter((f) => !has.has(f));
+    const keep = ['zh0', 'v1', 'v2', 'v3', 'note', 'note0', 'lock', 'tag', 'dup', 'file', 'ref', 'color'].filter((f) => !has.has(f));
     const rows = data.rows.map((r, i) => {
       const merged = Object.assign({}, r);
       for (const f of keep) merged[f] = S.rows[i][f];
@@ -538,6 +538,7 @@
       if (await wd.owns(d.handle)) { await wd.grant(); paintWelcome().catch((e) => console.error(e)); }
       d.granted = await disk.permission(d.handle, true);
       if (d.granted) await syncDisk(); else paintSaved();
+      if (d.granted) checkRelease().catch((e) => console.error('檢查工具版本時出錯', e));   // 進度文件能寫了：這時才輪到「必須更新」的窗口
       return;
     }
     if (!d.ready) { if (d.error) fixDisk(); return; }
@@ -586,8 +587,19 @@
   // 項目的標籤來自雲後台（和術語一起取回、一起緩存）；舊版稿件裡存的標籤只在還沒取到時暫用
   const projectTags = () => (S.terms && Array.isArray(S.terms.tags) ? S.terms.tags : (S.proj && S.proj.tags) || []);
 
+  /**
+   * 查錯詞庫時用哪些項目標籤。統一階段查的是終稿：項目標籤 X 在錯詞庫裡有對應的 fin_X 時，用 fin_X 代替它
+   * （fin_ 開頭的是給終稿用的那一套條目），其餘項目標籤照舊
+   */
+  function dictTags() {
+    const tags = projectTags();
+    if (!S.proj || S.proj.stage !== 'unify' || !S.errDict) return tags;
+    const have = new Set();
+    for (const entry of Object.values(S.errDict.err || {})) if (entry && Array.isArray(entry.tags)) for (const t of entry.tags) have.add(t);
+    return tags.map((t) => (have.has('fin_' + t) ? 'fin_' + t : t));
+  }
   function compileDicts() {
-    S.C = ck.compile(S.errDict || EMPTY_ERR, projectTags());
+    S.C = ck.compile(S.errDict || EMPTY_ERR, dictTags());
     // 統一術語後面接上自己登記的（只有自己看得到）；和統一表譯名不同的會帶上說明
     const unified = S.terms ? S.terms.list : [];
     S.mineConflicts = BC.myterms.reconcile(S.mine || [], unified).conflicts;
@@ -810,6 +822,7 @@
     else if (onOpen === true) S.pullError = r.failed.join('；');
     if (r.terms && r.terms.changed) toast(termToast(r.terms));
     updateBar();
+    checkRelease().catch((e) => console.error('檢查工具版本時出錯', e));   // 順便看工具本身有沒有新版，出錯不影響這裡
   }
 
   /** 「更新詞庫」按鈕 */
@@ -928,7 +941,7 @@
       dirty.clear();
       S.proj = proj;
       S.rows = recs.map(runtime(id));
-      S.affected = null; S.filter = 'all'; S.speaker = ''; S.fja = ''; S.fzh = ''; S.snapRev = null;
+      S.affected = null; S.filter = 'all'; S.speaker = ''; S.fja = ''; S.fzh = ''; S.ffile = ''; S.fcolor = ''; S.snapRev = null;
       BC.find.close();
       S.terms = terms;
       S.mine = mine;
@@ -941,6 +954,7 @@
       document.getElementById('proj-name').textContent = proj.name;
       const badge = document.getElementById('stage-badge');
       badge.textContent = STAGE_NAME[proj.stage] || '初翻';
+      badge.className = 'badge st-' + (STAGE_NAME[proj.stage] ? proj.stage : 'first');   // 四個階段四種顏色，和稿件列表裡的牌子一致
       badge.hidden = false;
       document.getElementById('filter').value = 'all';
       fillSpeakers();
@@ -971,7 +985,10 @@
     toast('已回到上次的位置：行號 ' + row.r);
   }
 
-  const STAGE_NAME = { first: '初翻', proof: '校對', review: '回看' };
+  // 「統一」是負責人最後做的一步，一般組員看不到：只有表格的「回看留檔」列有內容時，導入時才有這個選項
+  const STAGE_NAME = { first: '初翻', proof: '校對', review: '回看', unify: '統一' };
+  /** 階段的小牌子：頁面左上角、「我的稿件」、首頁列表都用它，顏色跟著階段走 */
+  const stageBadge = (stage) => { const st = STAGE_NAME[stage] ? stage : 'first'; return h('span', { class: 'badge st-' + st }, STAGE_NAME[st]); };
 
   /** 標籤下拉選單：列出這份稿件裡出現的標籤（多半是話者）和行數 */
   function fillSpeakers() {
@@ -987,8 +1004,9 @@
 
   function syncFilterOptions() {
     const stage = S.proj.stage || 'first';
-    const show = { affected: !!S.affected, locked: S.rows.some((r) => r.lock), proofChanged: stage !== 'first', reviewChanged: stage === 'review' };
+    const show = { affected: !!S.affected, locked: S.rows.some((r) => r.lock), proofChanged: stage !== 'first', reviewChanged: stage === 'review' || stage === 'unify', unifyChanged: stage === 'unify' };
     for (const name in show) document.querySelector('#filter option[value=' + name + ']').hidden = !show[name];
+    document.getElementById('btn-weekly').hidden = stage === 'unify';   // 統一階段沒有週報
     // 抄作業、貼答案的行不做成篩選（一大段裡會夾著沒標的行，篩出來讀不通），改成「跳到下一處」
     for (const kind of ['copy', 'paste']) document.getElementById('btn-next-' + kind).hidden = !S.rows.some((r) => BC.dicts.rowMark(r).kind === kind);
     document.querySelector('#filter option[value=affected]').textContent = '術語有變動' + (S.affected ? '（' + S.affected.size + '）' : '');
@@ -1121,6 +1139,8 @@
     const sel = document.getElementById('filter'), cut = (t) => (t.length > 12 ? t.slice(0, 12) + '…' : t);
     return [
       S.filter !== 'all' ? sel.options[sel.selectedIndex].textContent.replace(/（\d+）$/, '') : '',
+      S.ffile ? 'file「' + cut(S.ffile) + '」' : '',
+      S.fcolor ? '顏色「' + S.fcolor + '」' : '',
       S.speaker ? '標籤「' + S.speaker + '」' : '',
       S.fja ? '原文含「' + cut(S.fja) + '」' : '',
       S.fzh ? '譯文含「' + cut(S.fzh) + '」' : '',
@@ -1144,7 +1164,7 @@
     if (issues) { issues.classList.toggle('on', S.filter === 'issue'); issues.title = S.filter === 'issue' ? '正在只看有提示的行，再點一下恢復' : '只看有提示的行'; }
   }
   function clearFilters() {
-    S.filter = 'all'; S.speaker = ''; S.fja = ''; S.fzh = '';
+    S.filter = 'all'; S.speaker = ''; S.fja = ''; S.fzh = ''; S.ffile = ''; S.fcolor = '';
     document.getElementById('filter').value = 'all';
     document.getElementById('speaker').value = '';
     applyFilter();
@@ -1159,17 +1179,136 @@
       onclick: () => { S.filter = S.filter === 'issue' ? 'all' : 'issue'; document.getElementById('filter').value = S.filter; applyFilter(); updateBar(); } }, '有提示 ' + st.issue);
     document.getElementById('progress').replaceChildren('已譯 ' + st.done + ' / ' + st.total + '（' + pct + '%）　', issueBtn, st.skip ? '　抄作業行 ' + st.skip + '（回看時處理）' : '');
     document.getElementById('meter-fill').style.width = (st.total ? (st.done / st.total) * 100 : 0) + '%';
+    // 狀態篩選的下拉裡，按原因分開的各項帶上行數；一行都沒有的不列出來（正選著的那一項除外）
+    for (const opt of document.querySelectorAll('#filter option[data-name]')) {
+      const n = st.by[opt.value] || 0;
+      opt.textContent = opt.dataset.name + '（' + n + '）';
+      opt.hidden = n === 0 && S.filter !== opt.value;
+    }
+    for (const g of document.querySelectorAll('#filter optgroup')) g.hidden = [...g.children].every((o) => o.hidden);
     const t = S.terms;
     const foot = document.getElementById('dict-info');
     const have = '術語：' + (t ? t.list.length + ' 條（' + fmtTime(t.time) + ' 獲取）' : '未獲取') +
       '　錯詞庫：' + (S.errDict ? (S.errDict.version || '') + '（' + fmtTime(S.errMeta.time) + ' 獲取）' : '未獲取');
     // 加載稿件時沒能獲取到最新詞庫：提示並可點擊重試；手上有舊版的話仍然照常使用
-    foot.textContent = S.pullError ? '⚠ 加載稿件時沒能獲取最新的詞庫（' + S.pullError + '），點此重試。目前使用：' + have : have;
+    const tool = toolVersion() ? '　工具版本：' + toolVersion() + '（' + BC.config.built + '）' : '';
+    foot.textContent = S.pullError ? '⚠ 加載稿件時沒能獲取最新的詞庫（' + S.pullError + '），點此重試。目前使用：' + have + tool : have + tool;
     foot.classList.toggle('retry', !!S.pullError);
+  }
+
+  // ---------- 工具本身的新版本 ----------
+  // 版本號是「1.0」這樣的兩段數字。雲後台給兩個數：latest 目前發佈的最新版；min 最低可用版本（平時是空的）。
+  // 比 latest 舊：掛一條可以關掉的提示，照常能用。比 min 還舊：必須更新，彈出關不掉的窗口，不能再改稿。
+  // 連不上雲後台、後台還沒發佈過任何版本：什麼都不做，照常使用（和「沒網也要能開工」一致）
+  const verNum = (v) => { const m = /^(\d{1,4})\.(\d{1,4})$/.exec(String(v == null ? '' : v)); return m ? [+m[1], +m[2]] : null; };
+  const verLess = (a, b) => { const x = verNum(a), y = verNum(b); return !!x && !!y && (x[0] < y[0] || (x[0] === y[0] && x[1] < y[1])); };
+  const toolVersion = () => (verNum(BC.config.version) ? BC.config.version : '');
+  const releaseUrl = (tail) => { const who = remote(); return who ? api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code) + '/' + tail) : ''; };
+  let releaseSeen = '', forcedDlg = null;   // releaseSeen：這次打開頁面後已經關掉過提示的版本
+  let releaseBusy = false;
+  async function checkRelease() {
+    const cur = toolVersion(), url = releaseUrl('release');
+    if (!cur || !url || forcedDlg || releaseBusy) return;
+    releaseBusy = true;   // 打開稿件和切回窗口可能同時各查一次：同一時間只跑一個，不會彈出兩個窗口
+    try {
+      let info;
+      try { info = JSON.parse(new TextDecoder('utf-8').decode(await fetchBytes(url, 8000))); }
+      catch (e) { console.warn('沒能查到工具的最新版本', errText(e)); return; }
+      if (!info || typeof info !== 'object') return;
+      // 後台返回的內容不能輕信：只認字符串，別的類型一律當作沒有
+      const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+      const latest = verNum(text(info.latest, 16)) ? info.latest : '', min = text(info.min, 16);
+      const rel = latest && verLess(cur, latest) ? { version: latest, date: text(info.date, 10), notes: text(info.notes, 200) } : null;
+      // 進度文件還不能寫（剛打開頁面、還沒點「允許」）時不彈必須更新的窗口：它會蓋住「允許」按鈕，
+      // 上次沒寫進文件的修改就再也寫不進去了。這時本來也不能翻譯；等允許之後再查一次（attachOrGrant 末尾）
+      if (verLess(cur, min) && !blocked()) { await forceUpdate(latest); return; }
+      paintRelease(rel);
+    } finally { releaseBusy = false; }
+  }
+  /** 從雲後台下載發佈的那一版，存成一個新文件（瀏覽器的下載文件夾）。要帶項目和密鑰，組外的人拿不到 */
+  async function downloadRelease(version) {
+    const url = releaseUrl('download');
+    if (!url) throw new Error('這份稿件沒有項目和密鑰，無法下載');
+    let bytes;
+    try { bytes = await fetchBytes(url, 60000); }
+    catch (e) { throw new Error('沒能下載新版（' + (/返回 404/.test(errText(e)) ? '雲後台上找不到這一版' : errText(e)) + '）。請稍後再試，或向負責人索取新版文件。'); }
+    // 取回來的要確實是這個工具：服務器出錯時可能回一個別的頁面，不能把它存成工具讓人去打開
+    if (!/<meta name="babacat-version" content="\d{1,4}\.\d{1,4}\|/.test(new TextDecoder('utf-8').decode(bytes.slice(0, 8192)))) throw new Error('下載到的不是工具文件，沒有保存。請稍後再試，或向負責人索取新版文件。');
+    download(bytes, '霸霸組譯稿台' + (version ? '_' + version : '') + '.html', 'text/html');
+    toast('新版已下載到瀏覽器的下載文件夾。請關掉這個頁面，改用新下載的文件；存檔文件夾不變，進度會接著用。');
+  }
+  function paintRelease(rel) {
+    const bar = document.getElementById('release-bar');
+    bar.textContent = '';
+    bar.hidden = !rel || releaseSeen === rel.version;
+    if (bar.hidden) return;
+    bar.append(h('b', null, '工具有新版 ' + rel.version + (rel.date ? '（' + rel.date + '）' : '')),
+      rel.notes ? h('span', { class: 'rb-notes', title: rel.notes }, rel.notes) : null,
+      h('button', { type: 'button', class: 'mini', id: 'btn-release-get', onclick: guard(() => downloadRelease(rel.version)) }, '下載新版'),
+      h('button', { type: 'button', class: 'x', title: '先不更新（下次打開還會提示）', onclick: () => { releaseSeen = rel.version; bar.hidden = true; } }, '×'));
+  }
+  /**
+   * 這一版太舊、必須更新：擋住整個界面（窗口關不掉，表格不能再改），並把手上的進度存好。
+   * 「現有進度已保存」只在真的存好之後才寫：寫瀏覽器備份或寫進度文件失敗時（例如文件正被 Excel 打開），
+   * 改成說明還沒存好、先別關頁面，並給一個「重試保存」。使用者照著「已保存」關了頁面卻丟了字，是最壞的結果
+   */
+  async function forceUpdate(latest) {
+    if (forcedDlg) return;
+    const body = h('div', { class: 'dlg-body' });
+    const retry = h('button', { type: 'button', id: 'btn-forced-save' }, '重試保存');
+    const get = h('button', { type: 'button', class: 'primary', id: 'btn-forced-get', onclick: guard(() => downloadRelease(latest)) }, '下載新版' + (latest ? ' ' + latest : ''));
+    forcedDlg = h('dialog', { class: 'dlg forced', id: 'forced-update' }, h('div', { class: 'dlg-head' }, h('b', null, '需要更新工具')), body, h('div', { class: 'dlg-foot' }, retry, get));
+    forcedDlg.addEventListener('cancel', (ev) => ev.preventDefault());
+    // 連按 Esc 時瀏覽器會直接關掉對話框：關掉就立刻再打開
+    forcedDlg.addEventListener('close', () => { if (forcedDlg.isConnected) forcedDlg.showModal(); });
+    const paint = (state) => {
+      body.textContent = '';
+      body.append(h('div', null, '當前版本過舊，必須更新才能繼續使用。'),
+        state === 'saving' ? h('div', { class: 'muted' }, '※正在保存現有進度…')
+          : state === 'ok' ? h('div', { class: 'muted', id: 'forced-saved' }, '※現有進度已保存，更新後使用同一存檔文件夾即可繼續。')
+            : h('div', { class: 'forced-warn', id: 'forced-unsaved' }, '※還有修改沒能保存' + (S.disk.error ? '（' + S.disk.error + '）' : '') + '。請先不要關閉這個頁面：排除原因（例如關掉正開著進度文件的 Excel）後點「重試保存」。'));
+      retry.hidden = state !== 'bad';
+    };
+    const save = async () => {
+      paint('saving');
+      try { await saveNow(); } catch (e) { console.error('強制更新前保存失敗', e); }
+      paint(!pendingSave() && !backupFailed && !S.disk.error ? 'ok' : 'bad');
+    };
+    retry.addEventListener('click', guard(save));
+    // 先讓正在編輯的格子失去焦點，它的內容才會收進稿件；再擋住界面、保存
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    document.body.append(forcedDlg);
+    forcedDlg.showModal();
+    await save();
   }
 
   // ---------- 導出 ----------
   const baseName = () => S.proj.fileName.replace(/\.xlsx$/i, '');
+
+  /**
+   * 導出週報：一份乾淨的表格，只有自己這部分的行（稿件裡本來就只有自己顏色的行）。
+   * 列是 file、標籤、原文，後面是各階段的譯文：初翻階段 1 列，校對 2 列，回看 3 列。沒翻的行留空。
+   * 週報會交給組外的人，所以不帶行號、備註、重複標記、顏色，也沒有公式和 info 頁簽（用戶 2026-12-30 定的）。
+   * 統一階段沒有週報。
+   */
+  async function exportWeekly() {
+    const proj = S.proj, stage = proj.stage || 'first';
+    if (stage === 'unify') throw new Error('統一階段沒有週報');
+    // 週報是交給組外人員的，只該有自己這部分。稿件是按「全部」導入的（小表格可以這樣選）而表格裡有幾種顏色時，先問清楚
+    const colors = [...new Set(S.rows.map((r) => r.color).filter(Boolean))];
+    if (colors.length > 1 && !confirm('這份稿件裡有 ' + colors.length + ' 種顏色的行（' + colors.slice(0, 6).join('、') + (colors.length > 6 ? '…' : '') + '），週報會把它們全部導出。\n\n仍然要導出嗎？')) return;
+    await flush();   // 正在輸入的那一格先收進來
+    // 前面階段的譯文：優先用留檔列；留檔是空的（上一階段不是用工具做的）就用導入時「繁中翻譯」裡的內容，那正是上一階段交來的稿
+    const cols = stage === 'first' ? [['初翻', (r) => r.zh]]
+      : stage === 'proof' ? [['初翻', (r) => r.v1 || r.zh0], ['校對', (r) => r.zh]]
+        : [['初翻', (r) => r.v1], ['校對', (r) => r.v2 || r.zh0], ['回看', (r) => r.zh]];
+    const table = [['file', '標籤', '原文'].concat(cols.map((c) => c[0]))];
+    for (const row of S.rows) table.push([row.file, row.tag, row.ja].concat(cols.map((c) => c[1](row) || '')));
+    const out = await X.build(table, '週報', [14, 12, 46].concat(cols.map(() => 46)));
+    const name = [baseName(), proj.color || '', STAGE_NAME[stage], '週報', new Date().toISOString().slice(0, 10)].filter(Boolean).join('_') + '.xlsx';
+    download(out, wd.safeName ? wd.safeName(name) : name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    toast('已導出週報：' + (table.length - 1) + ' 行，' + cols.length + ' 列譯文。文件在瀏覽器的下載文件夾裡。');
+  }
 
   async function exportXlsx() {
     await saveNow();
@@ -1342,7 +1481,7 @@
     el('wd-old').hidden = !old.length;
     for (const it of items) {
       box.append(h('button', { class: 'wd-item', title: it.fileName, onclick: guard(() => openFromHandle(it.handle)) },
-        h('b', null, it.name), h('span', { class: 'muted' }, '上次保存 ' + fmtTime(it.modified))));
+        h('span', null, h('b', null, it.name), it.who ? stageBadge(it.who.stage) : null), h('span', { class: 'muted' }, '上次保存 ' + fmtTime(it.modified))));
     }
     box.hidden = !items.length;
   }
@@ -1413,6 +1552,7 @@
       const done = BC.ui.busy('正在導出…');
       try { await exportXlsx(); } finally { done(); }
     });
+    on('btn-weekly', async () => { const done = BC.ui.busy('正在導出週報…'); try { await exportWeekly(); } finally { done(); } });
     on('btn-help', () => D.help());
     on('saved', attachOrGrant);
     on('dict-info', async () => { if (S.proj && S.pullError) { await updateNow(); updateBar(); } });
@@ -1468,8 +1608,8 @@
 
   BC.app = {
     S, boot, openProject, openFromFile, openFromHandle, moveIntoWorkDir, listDrafts, ensureWorkDir, afterWorkDir, changeWorkDir, paintWelcome, lockProject, saveNow, saveAllRows, saveProject, reloadTm, refreshChecks, applyFilter, updateBar,
-    updateNow, updateFromWorkbook, remote, jumpTo, STAGE_NAME,
-    exportXlsx, exportTmx, accessDenied, restoreSnapshot, snapshot, countInZh, replaceInZh, mineAdd, mineUpdate, mineRemove,
+    updateNow, updateFromWorkbook, remote, jumpTo, STAGE_NAME, checkRelease, exportWeekly,
+    exportXlsx, exportTmx, accessDenied, stageBadge, restoreSnapshot, snapshot, countInZh, replaceInZh, mineAdd, mineUpdate, mineRemove,
   };
   document.addEventListener('DOMContentLoaded', guard(boot));
 })(globalThis.BC = globalThis.BC || {});

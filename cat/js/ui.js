@@ -17,6 +17,30 @@
     return el;
   }
 
+  // 表格「顏色」列裡寫的是顏色的名字（每個作品用到的不一樣），這裡照名字給色值：[一般外觀, 暗色外觀]。
+  // 暗色外觀裡幾個很深的顏色另外調亮，不然在深色底上看不見。認不出的名字不猜顏色，畫成灰色斜紋。
+  // 色值是用戶 2026-12-30 看示意圖定的：三種藍、三種綠要互相分得開，墨藍和墨綠不能都壓到接近黑色
+  const ROW_COLORS = {
+    紅色: ['#d9534f', '#e0605c'], 暗紅: ['#8f2b2b', '#a83d3d'], 粉色: ['#f29ac0', '#f29ac0'], 橙色: ['#f08a24', '#f08a24'], 黃色: ['#e6c100', '#e6c100'],
+    米色: ['#d8c9a3', '#d8c9a3'], 棕色: ['#8b5a2b', '#a87240'], 淺綠: ['#b9efa8', '#b9efa8'], 深綠: ['#5cc474', '#5cc474'], 墨綠: ['#1b6e3b', '#259152'],
+    天藍: ['#8ad6f7', '#8ad6f7'], 正藍: ['#2f7fe0', '#3f8cea'], 墨藍: ['#243c94', '#4a66c4'], 紫色: ['#8e5bd0', '#9d6fdc'], 灰色: ['#9aa1ab', '#9aa1ab'],
+  };
+  const COLOR_ALIAS = { 正紅: '紅色', 藏青: '墨藍', 淺藍: '天藍' };   // 同一個顏色的另一種叫法
+  /**
+   * 給元素標上某個顏色名的顏色：認得的設好兩套色值（CSS 按外觀取用），認不出的加 unknown 類。
+   * 元素要帶 rc 類，樣式在 app.css。空名字不標。
+   */
+  function tint(el, name) {
+    const key = String(name || '').trim();
+    if (!key) return el;
+    const pair = ROW_COLORS[COLOR_ALIAS[key] || key];
+    el.classList.add('rc');
+    if (pair) { el.style.setProperty('--rc-l', pair[0]); el.style.setProperty('--rc-d', pair[1]); } else el.classList.add('unknown');
+    return el;
+  }
+  /** 小色塊加顏色名 */
+  const colorChip = (name) => h('span', { class: 'color-chip' }, tint(h('i', { class: 'csw' }), name), name);
+
   /** 內嵌的矢量圖標（定義在頁面的 <svg> 裡），不依賴外部文件或表情符號字體 */
   function icon(name) {
     const NS = 'http://www.w3.org/2000/svg';
@@ -131,5 +155,5 @@
     });
   }
 
-  BC.ui = { h, icon, toast, guard, download, fmtTime, fmtWhen, ago, stamp, dialog, busy, pickFile };
+  BC.ui = { h, icon, tint, colorChip, toast, guard, download, fmtTime, fmtWhen, ago, stamp, dialog, busy, pickFile };
 })(globalThis.BC = globalThis.BC || {});

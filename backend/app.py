@@ -23,6 +23,7 @@ from project_store import HIDDEN_PRIORITY, normalize_priority, set_project_hidde
 from thumbnails import ensure_thumbnail
 import dict_share
 import my_terms
+import tool_release
 from werkzeug.exceptions import RequestEntityTooLarge
 
 app = Flask(__name__)
@@ -237,6 +238,8 @@ def project_list_payload():
         'projects': with_details(get_visible_projects(PROJECTS)),
         'hiddenProjects': with_details(get_hidden_projects(PROJECTS)),
         'errDictVersion': ERR_DICT_FULL.get('version', ''),
+        # 本機翻譯工具的版本：待發佈的、已發佈的、最低可用版本（管理頁上確認發佈）
+        'toolRelease': tool_release.admin_info(DATA_FOLDER),
     }
 
 
@@ -259,6 +262,35 @@ def tool_err_dict(project_id, key):
     if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or PROJECTS.get(project_id) is None:
         return shared_dict_response({'error': 'not found'}, 404)
     return shared_dict_response(ERR_DICT_FULL)
+
+
+@app.route('/api/tool/project/<project_id>/<key>/release', methods=['GET'])
+def tool_release_info(project_id, key):
+    """本機翻譯工具問：目前發佈的最新版本號、最低可用版本。只有管理頁上確認發佈過的才會出現在這裡"""
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or PROJECTS.get(project_id) is None:
+        return shared_dict_response({'error': 'not found'}, 404)
+    return shared_dict_response(tool_release.public_info(DATA_FOLDER))
+
+
+@app.route('/api/tool/project/<project_id>/<key>/download', methods=['GET'])
+def tool_release_download(project_id, key):
+    """下載已發佈的那一版工具（一個 HTML 文件）。和取詞庫一樣要項目和密鑰，組外的人拿不到"""
+    if not dict_share.key_matches(DICT_SHARE_SECRET, project_id, key) or PROJECTS.get(project_id) is None:
+        return shared_dict_response({'error': 'not found'}, 404)
+    path = tool_release.published_path(DATA_FOLDER)
+    if path is None:
+        return shared_dict_response({'error': 'not published'}, 404)
+    # 當作附件給，不讓瀏覽器在這個網站的地址下直接打開運行；工具是用 fetch 取回後自己存成文件的。
+    # 用 send_file 邊讀邊發，不把整個文件讀進內存
+    try:
+        resp = send_file(path, mimetype='application/octet-stream', as_attachment=True, download_name='babacat.html', conditional=False, max_age=0)
+    except OSError as e:
+        app.logger.error(f"讀取已發佈的工具失敗: {e}")
+        return shared_dict_response({'error': 'unavailable'}, 500)
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    resp.headers['Access-Control-Allow-Origin'] = '*'
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
 
 
 def load_term_dict(project_id, project):
@@ -354,6 +386,8 @@ def update_project_hidden():
         return jsonify({'error': '請求格式錯誤'}), 400
     if 'myterms' in body:
         return delete_my_terms(body)
+    if 'toolRelease' in body:
+        return update_tool_release(body)
     project_id, hidden = body.get('id'), body.get('hidden')
     if not isinstance(project_id, str) or not isinstance(hidden, bool):
         return jsonify({'error': '請求參數錯誤'}), 400
@@ -368,6 +402,29 @@ def update_project_hidden():
         return jsonify({'error': '寫入 projects.json 失敗，請檢查伺服器日誌'}), 500
 
     app.logger.info(f"project {project_id!r} hidden={hidden}")
+    return jsonify(project_list_payload())
+
+
+def update_tool_release(body):
+    """
+    管理頁操作本機翻譯工具的版本：{ toolRelease: 'publish', version: '1.2' } 確認發佈待發佈的那一版；
+    { toolRelease: 'min', version: '1.1' 或 '' } 設或取消最低可用版本。返回更新後的列表
+    """
+    action, version, sha = body.get('toolRelease'), body.get('version'), body.get('sha', '')
+    if action not in ('publish', 'min') or not isinstance(version, str) or len(version) > 16 or not isinstance(sha, str) or len(sha) > 64:
+        return jsonify({'error': '請求參數錯誤'}), 400
+    try:
+        if action == 'publish':
+            info = tool_release.publish(DATA_FOLDER, version, sha)
+            app.logger.info(f"tool release published {info['version']} sha={info['sha'][:12]}")
+        else:
+            tool_release.set_min(DATA_FOLDER, version)
+            app.logger.info(f"tool release min={version!r}")
+    except tool_release.Rejected as e:
+        return jsonify({'error': str(e)}), 400
+    except OSError as e:
+        app.logger.error(f"工具版本操作失敗 {action}: {e}")
+        return jsonify({'error': '寫入失敗，請檢查伺服器日誌'}), 500
     return jsonify(project_list_payload())
 
 
