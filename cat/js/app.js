@@ -447,6 +447,7 @@
     if (wd.ready()) return true;
     const ok = wd.state().has ? await wd.grant() : await wd.choose();
     paintWelcome().catch((e) => console.error(e));
+    if (ok && S.proj) await syncMine(S.proj);   // 術語文件裡的現在才讀得到
     return ok;
   }
 
@@ -563,7 +564,7 @@
     if (!d.handle) return attachNew();
     if (!d.granted) {
       // 進度文件在存檔文件夾裡：對整個文件夾請求一次許可，之後其他稿件就不用再點
-      if (await wd.owns(d.handle)) { await wd.grant(); paintWelcome().catch((e) => console.error(e)); }
+      if (await wd.owns(d.handle)) { if (await wd.grant()) await syncMine(S.proj); paintWelcome().catch((e) => console.error(e)); }
       d.granted = await disk.permission(d.handle, true);
       if (d.granted) await syncDisk(); else paintSaved();
       if (d.granted) checkRelease().catch((e) => console.error('檢查工具版本時出錯', e));   // 進度文件能寫了：這時才輪到「必須更新」的窗口
@@ -635,25 +636,113 @@
   }
 
   // ---------- 自己登記的術語 ----------
-  // 按項目存在這台電腦的瀏覽器裡（同一個項目的幾份稿件共用）；沒有填項目的稿件就跟著稿件走
+  // 按項目存在存檔文件夾的術語文件裡（本地術語_<項目>.json；同一個項目的幾份稿件共用），換電腦時跟著文件夾走。
+  // 瀏覽器裡（kv 的 myTerms:…）只暫存還沒寫進文件的改動，寫成功就清掉；平時是空的。
+  // 1.2 及更早全存在瀏覽器裡：1.3 起第一次讀到時併進文件，寫成功後才清。
+  // 沒有填項目的舊稿件沒有術語文件，仍舊只存在瀏覽器裡（跟著稿件走）。
   const mineKeyOf = (proj) => 'myTerms:' + (proj.remote && proj.remote.project ? 'p:' + proj.remote.project : 'm:' + proj.id);
+  const mineFileOf = (proj) => (proj.remote && proj.remote.project ? wd.termsName(proj.remote.project) : null);
+  const BAD_COPY = '_讀不出來';
+  // 每個項目這次打開以來最後一次確定的完整清單：術語文件暫時讀不了時拿它墊底，不能讓清單縮成只剩瀏覽器裡暫存的那幾條
+  const mineKnown = new Map();
+  const mineWarned = new Set();
+  const MINE_WARN = {
+    read: '讀不到本地術語文件，目前的清單可能不完整。',
+    bad: '本地術語文件讀不出來，目前的清單可能不完整。請聯絡負責人。',
+    newer: '本地術語文件是新版工具寫的，請先更新工具。',
+    write: '本地術語沒能寫進存檔文件夾，先留在這台電腦裡。',
+  };
+  /** 術語文件讀寫出了問題：同一種只提示一次，恢復正常之後再出問題會再提示 */
+  function warnMine(kind, e) {
+    console.error('本地術語文件：' + MINE_WARN[kind], e);
+    if (mineWarned.has(kind)) return;
+    mineWarned.add(kind);
+    toast(MINE_WARN[kind], 'error');
+  }
+  const mineSig = (list) => JSON.stringify(BC.myterms.alive(list).map((t) => [t.ja, t.zh]));
   /**
-   * 改動自己的登記：先從瀏覽器裡重新讀出最新的清單，在它上面改，再寫回去，整個過程加鎖。
-   * 同一個項目的兩份稿件開在兩個標籤頁時，才不會各拿各的舊清單互相蓋掉
+   * 某個項目目前的清單：術語文件裡的，加上網盤留下的衝突副本、瀏覽器裡還沒寫進文件的。
+   * file 為 null 表示這次用不了術語文件（沒有項目、存檔文件夾還不能用、或文件讀不了）：用最後一次確定的清單加瀏覽器裡的。
+   * bad 不為空表示文件在、但內容讀不出來（newer：是更新的版本寫的；empty：是空的——
+   * 工具從不寫空文件，空的多半是網盤正在替換它、或上次沒寫成留下的空殼，不能當成「沒有術語」）
    */
-  async function changeMine(fn) {
-    const proj = S.proj, key = mineKeyOf(proj);
+  async function readMine(proj) {
+    const M = BC.myterms, key = mineKeyOf(proj), file = mineFileOf(proj);
+    const pend = (await store.get('kv', key)) || [];
+    const known = mineKnown.get(key) || [];
+    const offline = () => ({ list: known.length ? M.merge(known, pend) : pend, pend, file: null, text: null, bad: null, copies: [] });
+    if (!file || !wd.ready()) return offline();
+    const project = proj.remote.project;
+    let text, found;
+    try { text = await wd.readText(file); found = await wd.termsCopies(project); }
+    catch (e) { warnMine('read', e); return offline(); }
+    let inFile = [], bad = null;
+    if (text != null && !text.trim()) bad = { text, empty: true };
+    else if (text != null) {
+      try { inFile = M.fromFile(text); }
+      catch (e) { console.error('本地術語文件的內容讀不出來', e); bad = { text, newer: !!e.newer }; }
+    }
+    // 文件讀不出來，或者剛才還在、現在沒有了（網盤正在替換它）：拿最後一次確定的清單墊底
+    let list = (bad || text == null) && known.length ? M.merge(known, inFile) : inFile;
+    // 衝突副本：確實是這個項目的才併進來（項目名可能是另一個項目名的開頭）；以前另存的壞文件、讀不出來的不算
+    const copies = [];
+    for (const c of found) {
+      if (c.name.includes(BAD_COPY)) continue;
+      try { const got = M.readFile(c.text); if (got.project !== project) continue; list = M.merge(list, got.items); copies.push(c.name); }
+      catch (e) { console.error('本地術語的副本讀不出來，沒有併入：' + c.name, e); }
+    }
+    if (pend.length) list = M.merge(list, pend);
+    return { list, pend, file, text, bad, copies };
+  }
+  /**
+   * 改動某個項目的清單：先讀出最新的，在它上面改，再寫回術語文件，整個過程加鎖。
+   * 同一個項目的兩份稿件開在兩個標籤頁時，才不會各拿各的舊清單互相蓋掉。
+   * 寫不進文件時改動留在瀏覽器裡，下次能寫時再併進去。
+   * byUser：這次是使用者自己登記、修改、刪除（不是重新讀一遍、記提交狀態、和統一表核對這些工具自己做的事）
+   */
+  async function changeMineOf(proj, fn, byUser) {
+    const key = mineKeyOf(proj);
     const run = async () => {
-      const next = fn((await store.get('kv', key)) || []);
-      await store.put('kv', next, key);
-      if (S.proj === proj) S.mine = next;
+      const cur = await readMine(proj);
+      const next = fn(cur.list);
+      let inFile = false;
+      // 文件讀不出來時：更新的版本寫的一律不碰；其餘的只在使用者自己改了清單時才重寫（先原樣另存一份）。
+      // 工具自己做的事不動它：網盤還沒同步完的文件過一會兒可能自己就好了，這時重寫會把好的那份蓋掉
+      const hold = cur.bad && (cur.bad.newer || !byUser);
+      if (hold && !cur.bad.empty) warnMine(cur.bad.newer ? 'newer' : 'bad', new Error('沒有重寫'));
+      if (cur.file && !hold) {
+        try {
+          if (cur.bad && !cur.bad.empty) {
+            const copy = await wd.saveCopy(cur.file.replace(/\.json$/, '') + BAD_COPY + '.json', new TextEncoder().encode(cur.bad.text));
+            toast('本地術語文件讀不出來，已另存為「' + copy + '」。', 'error');
+          }
+          const text = BC.myterms.toFile(next, proj.remote.project);
+          // 內容沒變不重寫；一條都沒有、文件也還不存在時不建空文件
+          if (!(text === cur.text || (!next.length && cur.text == null))) await wd.writeText(cur.file, text);
+          inFile = true;
+          mineWarned.clear();
+        } catch (e) { warnMine('write', e); }
+      }
+      if (inFile) {
+        if (cur.pend.length) await store.del('kv', key);
+        // 副本的內容已經在主文件裡了：刪掉，免得每次都重新合併一遍。刪不掉不要緊，下次再試
+        for (const name of cur.copies) { try { await wd.removeFile(name); } catch (e) { console.error('本地術語的副本沒能刪掉：' + name, e); } }
+      } else if (next !== cur.pend) await store.put('kv', next, key);   // 沒有改動、本來就只在瀏覽器裡的不用重存
+      mineKnown.set(key, next);
+      if (S.proj === proj) {
+        const was = mineSig(S.mine);
+        S.mine = next;
+        if (mineSig(next) !== was) refreshChecks();   // 別的標籤頁、別的電腦改過：原文裡的標示和右側面板要跟著變
+      }
       return next;
     };
     return navigator.locks ? navigator.locks.request('babacat-mine-' + key, run) : run();
   }
+  const changeMine = (fn) => changeMineOf(S.proj, fn);
+  /** 重新讀一遍（別的標籤頁、別的電腦可能改過），順便把瀏覽器裡還沒寫進文件的併進去 */
+  const syncMine = (proj) => changeMineOf(proj, (list) => list);
   async function setMine(fn) {
-    await changeMine(fn);
-    refreshChecks();
+    await changeMineOf(S.proj, fn, true);   // 清單有變化時裡面會重新檢查
     pushMine();   // 提交給雲後台；不等它，提交不成也不影響使用，下次更新詞庫時再試
   }
   const mineAdd = (ja, zh, row) => setMine((list) => BC.myterms.add(list, { ja, zh, by: S.proj.color || '', row: row ? row.r : 0, src: row ? row.ja : '' }));
@@ -685,11 +774,11 @@
     if (!who) return;
     const url = api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code) + '/myterms');
     try {
-      const todo = BC.myterms.unsent((await store.get('kv', mineKeyOf(proj))) || []);
+      const todo = BC.myterms.unsent(await syncMine(proj));
       for (let at = 0; at < todo.length; at += BC.myterms.BATCH) {
         const items = todo.slice(at, at + BC.myterms.BATCH);
         // 送出之前先記下「送過」：萬一對方收到了而回覆沒回來，之後刪除時仍會告訴雲後台
-        await changeMine((list) => BC.myterms.markTried(list, items));
+        await changeMineOf(proj, (list) => BC.myterms.markTried(list, items));
         // 用 text/plain 送，瀏覽器不會先發一次預檢請求；內容仍是 JSON
         // 最多等 20 秒：服務器接了連接卻不回應時，不能讓「更新詞庫」和之後的提交一直卡著
         const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
@@ -703,7 +792,7 @@
           got = new Set(((await res.json()).ids || []).map(String));
         } finally { clearTimeout(timer); }
         if (S.proj !== proj) return;
-        await changeMine((list) => BC.myterms.markSent(list, items.filter((t) => got.has(t.id))));
+        await changeMineOf(proj, (list) => BC.myterms.markSent(list, items.filter((t) => got.has(t.id))));
       }
     } catch (e) { console.warn('自己登記的術語暫時沒能提交，下次更新詞庫時再試', e); }
   }
@@ -820,7 +909,7 @@
       } catch (e) { fail('術語', e); }
       if (S.proj === proj) {
         // 先把還沒提交的改動送出去，再核對統一表：統一表不管這次有沒有變都核對一遍
-        S.mine = (await store.get('kv', mineKeyOf(proj))) || [];   // 別的標籤頁可能剛改過
+        await syncMine(proj);   // 別的標籤頁、別的電腦可能剛改過
         await pushMine();
         const adopted = S.proj === proj ? await dropAdopted() : 0;
         if (adopted) { refreshChecks(); toast('有 ' + adopted + ' 條本地術語已收進術語表，已自動移除'); }
@@ -875,7 +964,7 @@
   async function applyWorkbookConfig(cfg) {
     const proj = S.proj;
     proj.remote = { project: cfg.info.project, code: cfg.info.code };
-    S.mine = (await store.get('kv', mineKeyOf(proj))) || [];   // 項目可能換了：自己登記的術語是按項目存的，要重新讀
+    await syncMine(proj);   // 項目可能換了：自己登記的術語是按項目存的，要重新讀
     proj.limit = cfg.info.limit;
     proj.lineLimit = cfg.info.lineLimit;
     proj.sameLines = cfg.info.sameLines;
@@ -968,7 +1057,7 @@
         if (!proj) throw new Error('找不到這份稿件');
         recs = await store.rows(id);
         terms = (await store.get('kv', 'terms:' + id)) || null;
-        mine = (await store.get('kv', mineKeyOf(proj))) || [];
+        mine = await syncMine(proj);
         errRec = (await store.get('kv', 'err:' + id)) || null;
         handle = (disk.supported && (await store.get('kv', 'fileHandle:' + id))) || null;
         granted = handle ? await disk.permission(handle, false) : false;
@@ -1740,6 +1829,8 @@
       d.granted = await disk.permission(d.handle, false);
       if (d.granted) await syncDisk();
     }
+    // 存檔文件夾剛能用：術語文件裡的現在才讀得到
+    if (S.proj) await syncMine(S.proj);
     await markOutside(true);
     await paintWelcome();
   }
@@ -1759,6 +1850,7 @@
   async function changeWorkDir() {
     if (S.proj) await saveNow();
     const ok = await wd.choose();
+    if (ok) mineKnown.clear();   // 換了文件夾：不把原來那個文件夾裡的本地術語帶過去
     if (ok) await afterWorkDir(); else await paintWelcome();
     return ok;
   }

@@ -5,6 +5,7 @@
   const KEY = 'workDir';
   const CSV = '_譯文.csv';      // 進度文件：<稿件名>_譯文.csv
   const SRC = '_原表.xlsx';     // 導入時的表格副本：<稿件名>_原表.xlsx（導出時用）
+  const TERMS = '本地術語_';    // 自己登記的術語：本地術語_<項目>.json（同一個項目的幾份稿件共用）
   const supported = typeof window !== 'undefined' && !!window.showDirectoryPicker;
   const cancelled = (e) => e && e.name === 'AbortError';
   const RW = { mode: 'readwrite' };
@@ -131,6 +132,42 @@
     catch (e) { return null; }
   }
 
+  const termsName = (project) => TERMS + safeName(project) + '.json';
+  /** 讀出文件夾裡某個文件的文字；沒有這個文件時返回 null，讀不了（被佔用、沒有許可）時報錯 */
+  async function readText(fileName) {
+    need();
+    let handle;
+    try { handle = await dir.getFileHandle(fileName); }
+    catch (e) { if (e && e.name === 'NotFoundError') return null; throw e; }
+    return new TextDecoder('utf-8').decode(await (await handle.getFile()).arrayBuffer());
+  }
+  /** 把文字寫進文件夾裡的某個文件（沒有就新建，有就整個換掉） */
+  async function writeText(fileName, text) {
+    need();
+    await writeBytes(fileName, new TextEncoder().encode(text));
+  }
+
+  /**
+   * 同一個項目的術語文件的衝突副本：兩台電腦在同步完成之前都寫過時，網盤會把其中一份改名留下，
+   * 名字是原名後面緊跟「-電腦名」（本地術語_項目名-電腦名.json）。只認這一種：
+   * 使用者自己複製的備份（「 - 複製」「 (1)」，原名後面有空格）不算，不能動。
+   * 返回 [{ name, text }]；是不是同一個項目由調用方看文件裡寫的項目（項目名可能是另一個項目名的開頭）
+   */
+  async function termsCopies(project) {
+    need();
+    const main = termsName(project), head = main.slice(0, -'.json'.length) + '-', out = [];
+    for await (const [name, entry] of dir.entries()) {
+      if (entry.kind !== 'file' || !name.startsWith(head) || !name.endsWith('.json') || /[\s()（）]/.test(name.slice(head.length))) continue;
+      try { out.push({ name, text: new TextDecoder('utf-8').decode(await (await entry.getFile()).arrayBuffer()) }); } catch (e) { /* 這一份現在讀不了：下次再說 */ }
+    }
+    return out;
+  }
+  /** 刪掉文件夾裡的某個文件（本來就沒有的不算錯） */
+  async function removeFile(fileName) {
+    need();
+    try { await dir.removeEntry(fileName); } catch (e) { if (!(e && e.name === 'NotFoundError')) throw e; }
+  }
+
   /** 某個文件是不是直接放在存檔文件夾裡（子文件夾裡的不算：列表不會列出它們） */
   async function owns(handle) {
     if (!dir || !handle) return false;
@@ -140,5 +177,5 @@
   /** 存檔文件夾的句柄（已經允許使用時才給）：給選擇文件的窗口當起始位置用 */
   const handle = () => (dir && granted ? dir : null);
 
-  BC.workdir = { handle, supported, load, choose, grant, state, ready, list, csv, used, freeName, saveSource, readSource, saveCopy, owns, csvName, srcName, safeName };
+  BC.workdir = { handle, supported, load, choose, grant, state, ready, list, csv, used, freeName, saveSource, readSource, saveCopy, owns, csvName, srcName, safeName, termsName, termsCopies, readText, writeText, removeFile };
 })(globalThis.BC = globalThis.BC || {});

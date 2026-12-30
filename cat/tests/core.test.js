@@ -394,11 +394,71 @@ test('myterms: 登記、改、刪；和統一表核對；提交狀態', () => {
   assert.equal(terms[1].note, '');   // 沒有衝突的本地術語不帶文字說明，只靠小三角標記
   // 其他可接受的譯法裡有同樣的譯名，也算已收
   assert.equal(M.reconcile(M.add([], { ja: '兵法書', zh: '兵法' }), [{ ja: '兵法書', zh: '兵書', alt: ['兵法'] }]).dropped, 1);
-  // 刪除：沒提交過的直接拿掉；提交過的記成已刪、等告訴雲後台之後才拿掉
-  assert.equal(M.remove(r.list, r.list[1].id).length, 1);
+  // 刪除（1.3 起）：不管提交過沒有都只記成已刪、要再告訴雲後台；告訴之後記號也留著，
+  // 否則另一台電腦上的舊內容合併進來時會把它帶回來
+  const never = M.remove(r.list, r.list[1].id);
+  assert.deepEqual([never.length, never[1].del, never[1].sent, M.alive(never).length], [2, true, false, 1]);
   const gone = M.remove(r.list, r.list[0].id);
   assert.deepEqual([gone.length, gone[0].del, gone[0].sent, M.alive(gone).length], [2, true, false, 1]);
-  assert.equal(M.markSent(gone, M.unsent(gone)).some((t) => t.del), false);
+  const told = M.markSent(gone, M.unsent(gone));
+  assert.deepEqual([told.length, told[0].del, told[0].sent, M.alive(told).length, M.unsent(told).length], [2, true, true, 1, 0]);
+  // 已刪的不能再刪一次（時間不能被往後推）；已刪的詞可以重新登記，是新的一條
+  assert.equal(M.remove(told, told[0].id)[0].t, told[0].t);
+  const again = M.add(told, { ja: told[0].ja, zh: '新譯名' });
+  assert.deepEqual([again.length, M.alive(again).length, again[2].id !== told[0].id], [3, 2, true]);
+});
+
+test('myterms: 兩台電腦的清單合併；術語文件的讀寫', () => {
+  const M = BC.myterms;
+  const e = (id, ja, zh, t, more) => Object.assign({ id, ja, zh, by: '紅色', t, row: 0, src: '', sent: false, everSent: false }, more || {});
+  // 各有各的：都留下
+  assert.deepEqual(M.merge([e('a', '甲', '一', 10)], [e('b', '乙', '二', 20)]).map((t) => t.id), ['a', 'b']);
+  // 同一條：留改得晚的，不管它在哪一邊
+  assert.equal(M.merge([e('a', '甲', '舊', 10)], [e('a', '甲', '新', 20)])[0].zh, '新');
+  assert.equal(M.merge([e('a', '甲', '新', 20)], [e('a', '甲', '舊', 10)])[0].zh, '新');
+  // 這邊刪了、那邊還是刪之前的舊內容：仍然是已刪，不會被帶回來
+  const dead = e('a', '甲', '一', 30, { del: true, sent: true, everSent: true });
+  for (const m of [M.merge([dead], [e('a', '甲', '一', 10)]), M.merge([e('a', '甲', '一', 10)], [dead])]) assert.deepEqual([m.length, !!m[0].del, M.alive(m).length], [1, true, 0]);
+  // 刪了之後那邊又改過（更晚）：以改的為準
+  assert.equal(M.alive(M.merge([dead], [e('a', '甲', '再改', 40)])).length, 1);
+  // 時間一樣：已刪的優先；都沒刪時已經送達的優先
+  assert.equal(!!M.merge([e('a', '甲', '一', 10)], [e('a', '甲', '一', 10, { del: true })])[0].del, true);
+  assert.equal(M.merge([e('a', '甲', '一', 10)], [e('a', '甲', '一', 10, { sent: true, everSent: true })])[0].sent, true);
+  assert.equal(M.merge([e('a', '甲', '一', 10, { sent: true, everSent: true })], [e('a', '甲', '一', 10)])[0].sent, true);
+  // 只要有一邊送過就算送過（刪除時才知道要告訴雲後台）
+  assert.deepEqual(((t) => [t.zh, t.everSent, t.sent])(M.merge([e('a', '甲', '舊', 10, { sent: true, everSent: true })], [e('a', '甲', '新', 20)])[0]), ['新', true, false]);
+  // 兩台電腦各自登記了同一個詞：留改得晚的，另一條記成已刪並且要告訴雲後台；再合併一次不再變
+  const two = M.merge([e('a', '甲', '早', 10, { sent: true, everSent: true })], [e('b', '甲', '晚', 20)], 99);
+  assert.deepEqual(two.map((t) => [t.id, !!t.del, t.t, t.sent]), [['a', true, 99, false], ['b', false, 20, false]]);
+  assert.deepEqual(M.merge(two, two, 500), two);
+  // 已刪的同一個詞不擋新登記的
+  assert.equal(M.alive(M.merge([e('a', '甲', '早', 10, { del: true })], [e('b', '甲', '晚', 5)])).length, 1);
+  // 不改動傳入的清單
+  const x = [e('a', '甲', '舊', 10)], y = [e('a', '甲', '新', 20, { everSent: true })], snap = JSON.stringify([x, y]);
+  M.merge(x, y); M.merge(y, x);
+  assert.equal(JSON.stringify([x, y]), snap);
+  // 文件：寫出再讀回是同一份；讀回再寫出一字不差（內容沒變時不重寫文件就靠這個）
+  const list = [e('a', '甲', '一', 10, { row: 3, src: '甲がいる' }), e('b', '乙', '二', 20, { del: true, sent: true, everSent: true })];
+  const text = M.toFile(list, 'demo');
+  assert.deepEqual(M.fromFile(text), list);
+  assert.equal(M.toFile(M.fromFile(text), 'demo'), text);
+  assert.equal(JSON.parse(text).project, 'demo');
+  // 1.2 存在瀏覽器裡的條目沒有 everSent 這一欄：寫出時補齊
+  assert.equal(M.fromFile(M.toFile([{ id: 'c', ja: '丙', zh: '三', by: '', t: 5, row: 0, src: '', sent: true }], 'demo'))[0].everSent, false);
+  // 讀不出來要報錯，不能當成沒有術語；個別不合格的條目丟掉，其餘照收
+  assert.throws(() => M.fromFile('不是 JSON'));
+  assert.throws(() => M.fromFile('{"items":"x"}'), /不是本地術語文件/);
+  assert.throws(() => M.fromFile('[]'), /不是本地術語文件/);
+  // 更新的版本寫的文件：報錯並帶 newer 標記（照舊格式寫回去會弄丟認不得的內容）
+  assert.throws(() => M.readFile(JSON.stringify({ format: 2, project: 'demo', items: [] })), (err) => err.newer === true);
+  assert.deepEqual(M.readFile(text).project, 'demo');
+  assert.deepEqual(M.fromFile(JSON.stringify({ items: [null, { id: '', ja: '甲', zh: '一' }, { id: 'k', ja: '', zh: '一' }, { id: 5, ja: '甲', zh: '一' }, { id: 'ok', ja: '甲', zh: '一' }] })).map((t) => t.id), ['ok']);
+});
+
+test('dicts.isSpeakerTag: 只認標籤列正好是【話者】的行', () => {
+  const is = BC.dicts.isSpeakerTag;
+  assert.deepEqual(['【話者】', ' 【話者】 ', '【话者】'].map(is), [true, true, true]);
+  assert.deepEqual(['話者', '【話者】玄德', '玄德', '【標題】', '', null, undefined].map(is), [false, false, false, false, false, false, false]);
 });
 
 test('myterms: 送過就不能直接拿掉；改了還沒送出的不被核對去掉；自己的長詞不蓋統一表的短詞', () => {

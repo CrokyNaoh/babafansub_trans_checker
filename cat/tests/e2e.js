@@ -113,7 +113,7 @@ const log = (...a) => console.log('·', ...a);
   const consoleLines = [];   // 不給使用者看的具體原因寫在 console 裡：用來分辨是哪一種情況
   page.on('console', (m) => consoleLines.push(m.text()));
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/請先點擊自己負責的顏色|請先選擇現在的階段|已經在另一個標籤頁打開|模擬文件被佔用|已經有內容了|已經導入過了|不在現在的存檔文件夾裡|沒能更新|503|404|Failed to load resource|格式不合法|下載到的不是工具文件|沒能下載新版|不是要更新的那一版|不完整|詞庫更新失敗|項目非法|雲後台不認這份表格的項目或密鑰|沒有填/.test(m.text())) errors.push('console: ' + m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/請先點擊自己負責的顏色|請先選擇現在的階段|已經在另一個標籤頁打開|模擬文件被佔用|已經有內容了|已經導入過了|不在現在的存檔文件夾裡|沒能更新|503|404|Failed to load resource|格式不合法|下載到的不是工具文件|沒能下載新版|不是要更新的那一版|不完整|詞庫更新失敗|項目非法|雲後台不認這份表格的項目或密鑰|沒有填|模擬佔用|模擬讀不了|本地術語文件的內容讀不出來|本地術語文件是新版工具寫的/.test(m.text())) errors.push('console: ' + m.text()); });
   // 先確認以 file:// 直接打開時頁面能正常啟動（使用者實際的打開方式）
   await page.goto(file_url);
   await page.waitForSelector('#btn-workdir');
@@ -1243,8 +1243,12 @@ const log = (...a) => console.log('·', ...a);
     await S((i) => BC.grid.setZh(BC.app.S.rows[i], ''), gk);
     assert.equal(await S((i) => BC.app.S.rows[i].zh, gk), '');
   }
-  // 自己登記術語：馬上生效（原文標出來、Ctrl+Shift+L 能選）、可以改和刪、存在這台電腦上
+  // 自己登記術語：馬上生效（原文標出來、Ctrl+Shift+L 能選）、可以改和刪、存在存檔文件夾的術語文件裡（1.3 起）
   {
+    const TF = '本地術語_demo.json';
+    const fileTerms = () => S(async (n) => { const t = await BC.workdir.readText(n); return t == null ? null : BC.myterms.fromFile(t); }, TF);
+    const inBrowser = () => S(async () => (await BC.store.get('kv', 'myTerms:p:demo')) || null);
+    const aliveHas = (ja) => S((j) => BC.myterms.alive(BC.app.S.mine).some((t) => t.ja === j), ja);
     const mt = await S(() => { const R = BC.app.S.rows; const i = R.findIndex((r, k) => k > 100 && r.zh === '' && !r.lock && r.ja.length > 6 && BC.checker.checkJa(r.ja, '', BC.app.S.C, BC.app.S.T).terms.length === 0); return [i, R[i].ja.replace(/[「」（）\s]/g, '').slice(0, 3)]; });
     await S((i) => BC.grid.focusRow(BC.app.S.rows[i], true), mt[0]);
     assert.equal(await page.locator('#panel h4:has-text("術語") button:has-text("新增本地術語")').count(), 1, '按鈕要在「術語」小標題旁');
@@ -1257,7 +1261,7 @@ const log = (...a) => console.log('·', ...a);
     assert.deepEqual(await S((i) => BC.app.S.rows[i].jr.terms.map((t) => [t.zh.join('/'), t.note]), mt[0]), [['自訂譯名', '']]);
     assert.equal(await page.locator('#panel .term .mine-mark').count(), 1, '本地術語的翻譯旁要有小三角標記');
     await page.screenshot({ path: path.join(outDir, 'myterm.png') });
-    assert.equal(await S(async () => (await BC.store.get('kv', 'myTerms:p:demo')).length), 1, '登記要存下來');
+    assert.deepEqual([(await fileTerms()).map((t) => t.zh), await inBrowser()], [['自訂譯名'], null], '登記要寫進術語文件，瀏覽器裡不留');
     await page.reload();
     await page.waitForSelector('#grid .row .c-zh textarea');
     assert.equal(await S(() => BC.myterms.alive(BC.app.S.mine).length), 1, '重開後登記還在');
@@ -1284,7 +1288,8 @@ const log = (...a) => console.log('·', ...a);
     await page.waitForFunction(() => BC.app.S.mine.some((t) => t.ja === '孤兒詞' && t.everSent));
     await S(() => BC.app.mineRemove(BC.app.S.mine.find((t) => t.ja === '孤兒詞').id));
     await settle();
-    assert.deepEqual([served.mine.size, await S(() => BC.app.S.mine.length)], [0, 0], '回覆丟失後刪除，兩邊都要乾淨');
+    assert.deepEqual([served.mine.size, await S(() => BC.myterms.alive(BC.app.S.mine).length)], [0, 0], '回覆丟失後刪除，兩邊都要乾淨');
+    assert.ok(await S(() => BC.app.S.mine.every((t) => t.del && t.sent)), '刪掉的只留「已刪」的記號，而且都已經告訴雲後台');
     // 離線期間攢了很多條：分批送，每批不超過 50 條，全部送到
     served.down = true;
     for (let k = 0; k < 120; k++) await S((n) => BC.app.mineAdd('批量詞' + n, '譯' + n, null), k);
@@ -1308,10 +1313,131 @@ const log = (...a) => console.log('·', ...a);
     await settle();
     await S(() => BC.app.updateNow());
     await page.waitForFunction((ja) => !BC.app.S.mine.some((t) => t.ja === ja), KNOWN.ja);
+    assert.equal(await inBrowser(), null, '別的標籤頁留在瀏覽器裡的那條，併進術語文件之後要清掉');
+    assert.ok((await fileTerms()).some((t) => t.ja === '別的標籤頁' && !t.del));
+    // ---- 換電腦：清單跟著術語文件走 ----
+    // 1.2 留在瀏覽器裡的清單（沒有 everSent 這一欄）：打開稿件時併進術語文件，寫成功後瀏覽器裡清掉
+    await settle();
+    const OLD = [{ id: 'old1', ja: '舊版詞', zh: '舊版譯名', by: '紅色', t: 1000, row: 0, src: '', sent: true }];
+    await S((old) => BC.store.put('kv', old, 'myTerms:p:demo'), OLD);
+    await page.reload();
+    await page.waitForSelector('#grid .row .c-zh textarea');
+    await page.waitForFunction(() => BC.myterms.alive(BC.app.S.mine).some((t) => t.ja === '舊版詞'));
+    assert.deepEqual([(await fileTerms()).some((t) => t.id === 'old1' && t.sent && !t.del), await inBrowser()], [true, null], '舊清單要併進文件並從瀏覽器裡清掉');
+    assert.ok(await aliveHas('這個標籤頁'), '文件裡原有的不能被舊清單蓋掉');
+    // 另一台電腦改了術語文件（新增一條、刪掉一條）：下次更新詞庫時讀進來
+    await S(async (n) => {
+      const M = BC.myterms, list = M.fromFile(await BC.workdir.readText(n));
+      const next = M.remove(list, 'old1').concat({ id: 'pc2', ja: '另一台電腦', zh: '登記的', by: '紅色', t: Date.now(), row: 0, src: '', sent: true, everSent: true });
+      await BC.workdir.writeText(n, M.toFile(next, 'demo'));
+    }, TF);
+    await S(() => BC.app.updateNow());
+    await page.waitForFunction(() => { const a = BC.myterms.alive(BC.app.S.mine).map((t) => t.ja); return a.includes('另一台電腦') && !a.includes('舊版詞'); });
+    await settle();
+    // 已經刪掉的詞，一台還沒更新的電腦帶著刪之前的舊內容回來：不能復活
+    await S((old) => BC.store.put('kv', old, 'myTerms:p:demo'), OLD);
+    await S(() => BC.app.updateNow());
+    await page.waitForFunction(async () => !(await BC.store.get('kv', 'myTerms:p:demo')));
+    assert.deepEqual([await aliveHas('舊版詞'), (await fileTerms()).filter((t) => t.id === 'old1').map((t) => !!t.del)], [false, [true]], '刪掉的詞被舊內容帶回來了');
+    // 術語文件寫不進去（例如被別的程序佔用）：改動先留在瀏覽器裡並提示，之後能寫時補進文件
+    await S(() => { const W = BC.workdir; W.realWriteText = W.writeText; W.writeText = async () => { throw new DOMException('模擬佔用', 'NoModificationAllowedError'); }; });
+    await S(() => BC.app.mineAdd('寫不進去', '先留著', null));
+    await page.waitForSelector('.toast:has-text("本地術語沒能寫進存檔文件夾，先留在這台電腦裡。")');
+    assert.deepEqual([(await inBrowser()).some((t) => t.ja === '寫不進去'), (await fileTerms()).some((t) => t.ja === '寫不進去'), await aliveHas('寫不進去'), await aliveHas('另一台電腦')], [true, false, true, true]);
+    await S(() => { const W = BC.workdir; W.writeText = W.realWriteText; delete W.realWriteText; });
+    await S(() => BC.app.updateNow());
+    await page.waitForFunction(async () => !(await BC.store.get('kv', 'myTerms:p:demo')));
+    assert.ok((await fileTerms()).some((t) => t.ja === '寫不進去' && !t.del), '能寫之後要補進文件');
+    // 術語文件一時讀不了（被佔用、網盤只留了空殼）：清單不能縮水，這時改和刪也要算數，之後補進文件
+    await S(() => { const W = BC.workdir; W.realReadText = W.readText; W.readText = async () => { throw new DOMException('模擬讀不了', 'NotReadableError'); }; });
+    await S(() => BC.app.updateNow());
+    await page.waitForSelector('.toast:has-text("讀不到本地術語文件，目前的清單可能不完整。")');
+    assert.deepEqual([await aliveHas('寫不進去'), await aliveHas('另一台電腦'), await aliveHas('這個標籤頁')], [true, true, true], '讀不了文件時清單縮水了');
+    await S(async () => { const M = BC.myterms, find = (ja) => M.alive(BC.app.S.mine).find((t) => t.ja === ja); await BC.app.mineUpdate(find('寫不進去').id, '讀不了時改的'); await BC.app.mineRemove(find('另一台電腦').id); });
+    assert.deepEqual([await S(() => BC.myterms.alive(BC.app.S.mine).find((t) => t.ja === '寫不進去').zh), await aliveHas('另一台電腦')], ['讀不了時改的', false]);
+    await S(() => { const W = BC.workdir; W.readText = W.realReadText; delete W.realReadText; });
+    await S(() => BC.app.updateNow());
+    await page.waitForFunction(async () => !(await BC.store.get('kv', 'myTerms:p:demo')));
+    assert.deepEqual(((l) => [l.find((t) => t.ja === '寫不進去' && !t.del).zh, l.filter((t) => t.ja === '另一台電腦').map((t) => !!t.del), l.some((t) => t.ja === '這個標籤頁' && !t.del)])(await fileTerms()), ['讀不了時改的', [true], true], '讀不了時做的改動要補進文件，文件裡原有的不能丟');
+    await settle();
+    // 兩台電腦在同步完成前都寫過：網盤把另一份改名留下（名字後面多出電腦名）。要併進來並刪掉副本；別的項目的文件不能動
+    await S(async () => {
+      const M = BC.myterms, W = BC.workdir, mine = M.alive(BC.app.S.mine).find((t) => t.ja === '寫不進去');
+      await W.writeText('本地術語_demo-PC2.json', M.toFile([
+        { id: 'cf1', ja: '衝突副本裡的', zh: '另一邊登記的', by: '紅色', t: Date.now(), row: 0, src: '', sent: true, everSent: true },
+        Object.assign({}, mine, { del: true, t: Date.now() + 5, sent: false }),   // 另一邊刪了、還沒來得及告訴雲後台
+      ], 'demo'));
+      await W.writeText('本地術語_demo2.json', M.toFile([{ id: 'x1', ja: '別的項目', zh: '不相干', by: '', t: 1, row: 0, src: '', sent: true, everSent: true }], 'demo2'));
+    });
+    await S(() => BC.app.updateNow());
+    await page.waitForFunction(() => BC.myterms.alive(BC.app.S.mine).some((t) => t.ja === '衝突副本裡的'));
+    assert.deepEqual([await aliveHas('寫不進去'), await aliveHas('別的項目'), await S(() => BC.workdir.readText('本地術語_demo-PC2.json')), await S(async () => BC.myterms.readFile(await BC.workdir.readText('本地術語_demo2.json')).items.length)],
+      [false, false, null, 1], '衝突副本要併入並刪掉；另一個項目的文件不能併、不能刪');
+    assert.deepEqual(await S(() => ['衝突副本裡的', '寫不進去'].map((ja) => BC.app.S.T.terms.some((t) => t.ja === ja))), [true, false], '清單變了，原文裡的術語標示要跟著變');
+    assert.ok((await fileTerms()).some((t) => t.id === 'cf1' && !t.del));
+    await S(() => BC.workdir.removeFile('本地術語_demo2.json'));
+    await settle();
+    // 使用者自己複製的備份（原名後面有空格）不是衝突副本：不併入、不刪
+    await S(async () => { const M = BC.myterms; await BC.workdir.writeText('本地術語_demo - 複製.json', M.toFile([{ id: 'bk1', ja: '自己的備份', zh: '不要動', by: '', t: Date.now(), row: 0, src: '', sent: true, everSent: true }], 'demo')); });
+    await S(() => BC.app.updateNow());
+    assert.deepEqual([await aliveHas('自己的備份'), await S(async () => (await BC.workdir.readText('本地術語_demo - 複製.json')) != null)], [false, true], '使用者自己的備份不能被併入或刪掉');
+    await S(() => BC.workdir.removeFile('本地術語_demo - 複製.json'));
+    // 術語文件成了空殼（網盤正在替換、或上次沒寫成）：不能當成沒有術語把空清單寫回去，清單也不能縮水
+    const before = await S((n) => BC.workdir.readText(n), TF);
+    await S((n) => BC.workdir.writeText(n, ''), TF);
+    await S(() => BC.app.updateNow());
+    assert.deepEqual([await S((n) => BC.workdir.readText(n), TF), await aliveHas('衝突副本裡的'), await aliveHas('這個標籤頁')], ['', true, true], '空殼文件被重寫了，或者清單縮水了');
+    await S(([n, t]) => BC.workdir.writeText(n, t), [TF, before]);
+    // 文件同步到一半（內容壞的），手上又有還沒提交的條目：更新詞庫時會去記提交狀態，這不是使用者的改動，不能因此重寫文件
+    served.down = true;
+    await S(() => BC.app.mineAdd('還沒提交的', '離線登記', null));
+    await S((n) => BC.workdir.writeText(n, '{"items": [半截'), TF);
+    served.down = false;
+    await S(() => BC.app.updateNow());
+    await settle();
+    assert.deepEqual([await S((n) => BC.workdir.readText(n), TF), await S(() => BC.workdir.readText('本地術語_demo_讀不出來.json')), await aliveHas('還沒提交的'), await aliveHas('衝突副本裡的')], ['{"items": [半截', null, true, true], '工具自己記提交狀態時把壞文件重寫了');
+    await S(([n, t]) => BC.workdir.writeText(n, t), [TF, before]);   // 網盤同步完，文件好了
+    await S(() => BC.app.updateNow());
+    await page.waitForFunction(async () => !(await BC.store.get('kv', 'myTerms:p:demo')));
+    assert.ok((await fileTerms()).some((t) => t.ja === '還沒提交的' && !t.del && t.sent), '文件好了之後，期間的改動和提交狀態要補進去');
+    // 重開瀏覽器後存檔文件夾要先點「允許」：允許之前讀不到文件，允許之後要馬上讀進來（這裡用假的許可狀態模擬）
+    await S(async () => {
+      const W = BC.workdir; let asked = false;
+      W.realReady = W.ready; W.realGrant = W.grant;
+      W.ready = () => asked; W.grant = async () => { asked = true; return true; };
+      BC.app.S.mine = [];
+      await BC.app.ensureWorkDir();
+      W.ready = W.realReady; W.grant = W.realGrant; delete W.realReady; delete W.realGrant;
+    });
+    assert.ok(await aliveHas('衝突副本裡的'), '允許使用存檔文件夾之後，術語文件裡的要讀進來');
     // 收尾：全部刪掉
     await S(async () => { for (const t of BC.myterms.alive(BC.app.S.mine)) await BC.app.mineRemove(t.id); });
     await settle();
-    assert.deepEqual([await S(() => BC.app.S.mine.length), [...served.mine.values()].filter((t) => t.ja !== KNOWN.ja).length], [0, 0]);
+    assert.deepEqual([await S(() => BC.myterms.alive(BC.app.S.mine).length), [...served.mine.values()].filter((t) => t.ja !== KNOWN.ja).length], [0, 0]);
+    // 術語文件的內容壞了：原樣另存一份再重新寫，不能當成沒有術語直接蓋掉，也不能卡住
+    // 只是重新讀一遍時不動它（網盤沒同步完的文件過一會兒可能自己就好了），提示一次；真有改動要寫時才另存再重寫
+    await S((n) => BC.workdir.writeText(n, '{"items": 壞掉了'), TF);
+    await S(() => BC.app.updateNow());
+    await page.waitForSelector('.toast:has-text("本地術語文件讀不出來，目前的清單可能不完整。請聯絡負責人。")');
+    assert.deepEqual([await S((n) => BC.workdir.readText(n), TF), await S(() => BC.workdir.readText('本地術語_demo_讀不出來.json'))], ['{"items": 壞掉了', null], '沒有改動時不能重寫壞文件');
+    await S(() => BC.app.mineAdd('壞文件之後', '照常登記', null));
+    await page.waitForSelector('.toast:has-text("本地術語文件讀不出來，已另存為「本地術語_demo_讀不出來.json」。")');
+    assert.deepEqual([(await fileTerms()).filter((t) => !t.del).map((t) => t.ja), await S(() => BC.workdir.readText('本地術語_demo_讀不出來.json'))], [['壞文件之後'], '{"items": 壞掉了']);
+    // 更新的版本寫的文件：一律不碰，改動留在瀏覽器裡
+    const NEWER = JSON.stringify({ format: 2, project: 'demo', items: [], extra: '以後的版本才有的內容' });
+    await settle();   // 等上一條提交完：它還在寫術語文件時就換文件，換上去的會被它蓋掉
+    await S(([n, t]) => BC.workdir.writeText(n, t), [TF, NEWER]);
+    await S(() => BC.app.mineAdd('新版文件之後', '留在瀏覽器', null));
+    await page.waitForSelector('.toast:has-text("本地術語文件是新版工具寫的，請先更新工具。")');
+    assert.deepEqual([await S((n) => BC.workdir.readText(n), TF), (await inBrowser()).some((t) => t.ja === '新版文件之後'), await aliveHas('新版文件之後'), await aliveHas('壞文件之後')], [NEWER, true, true, true]);
+    await S((n) => BC.workdir.removeFile(n), TF);   // 拿走之後恢復正常：這次打開以來的清單會重新寫出來
+    await S(() => BC.app.updateNow());
+    await page.waitForFunction(async () => !(await BC.store.get('kv', 'myTerms:p:demo')));
+    assert.deepEqual((await fileTerms()).filter((t) => !t.del).map((t) => t.ja).sort(), ['壞文件之後', '新版文件之後'].sort());
+    await S(async () => { for (const t of BC.myterms.alive(BC.app.S.mine)) await BC.app.mineRemove(t.id); });
+    await settle();
+    assert.equal([...served.mine.values()].filter((t) => t.ja !== KNOWN.ja).length, 0);
+    log('本地術語文件', '寫進術語文件、舊清單併入、另一台電腦的改動、刪掉的不復活、寫不進去或讀不了時不丟、衝突副本併入、允許後讀入、壞文件和新版文件不亂蓋');
   }
   // 上面重開過頁面，工具會跳回上次所在的行；行是捲到附近才畫出來的，後面要用開頭幾行，先捲回去畫好
   await rowLoc(0).scrollIntoViewIfNeeded();
@@ -2004,6 +2130,16 @@ const log = (...a) => console.log('·', ...a);
     assert.ok(await page.$eval('.no-pop', (e) => e.getBoundingClientRect().bottom <= innerHeight && e.scrollHeight > e.clientHeight), '小窗要留在窗口裡並且可以滾');
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1500, height: 900 });
+    // 統一表裡標籤列是【話者】的行：導入時也鎖上（統一階段不按「看過」算進度，所以不記看過）
+    const spFile = path.join(outDir, 'unifysp.xlsx');
+    fs.writeFileSync(spFile, await xlsx.addSheets(await xlsx.open(await xlsx.build([head9,
+      ['f1', '紅色', '【話者】', '', '玄徳', '玄德', '玄德', '玄德', '玄德'],
+      ['f1', '橙色', '玄德', '', 'こんにちは', '你好', '你好', '您好', '您好']], 'Scenario')), [{ name: 'info', rows: INFO5 }]));
+    await openImport(spFile);
+    await page.click('dialog .dlg-foot button.primary');
+    await page.waitForFunction(() => document.getElementById('proj-name').textContent === 'unifysp・統一', null, { timeout: 60000 });
+    await waitSaved(/已保存/);
+    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), [[true, false], [false, false]], '統一階段：話者行鎖上，別的行不鎖');
   }
   // 灰色原文的空格裡插入控制碼：只放進控制碼，不能連整句原文一起存；用懸浮框插到別的行時插在末尾，不用很久以前的光標位置
   {
@@ -2235,6 +2371,33 @@ const log = (...a) => console.log('·', ...a);
     assert.equal(await S(() => BC.app.S.rows[1].zh), '', '關著顯示原文時光標經過不填內容');
     await page.click('#btn-ghost');
     log('不用翻的原文', '光標經過即成為譯文；奇數個省略號、破折號報格式錯誤');
+  }
+  // ---------- 標籤列是【話者】的行：校對、回看導入時也鎖上，並直接算看過（初翻照舊：有內容的都鎖） ----------
+  {
+    const f = await mk('speaker.xlsx', [
+      ['f', '紅色', '【話者】', '', '玄徳', '玄德', '', '', ''],          // 話者行，譯名已填
+      ['f', '紅色', '【話者】', '', '孟徳', '', '', '', ''],              // 話者行，還沒有譯名：不鎖，要人來填
+      ['f', '紅色', '玄德', '', '一行目', '初翻稿', '', '', ''],          // 普通的行
+      ['f', '紅色', '【話者】玄德', '', '二行目', '初翻稿二', '', '', ''],  // 標籤不是正好【話者】：不算
+    ]);
+    for (const stageName of ['校對', '回看']) {
+      await importFile(f, stageName);
+      assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), [[true, true], [false, false], [false, false], [false, false]], stageName + '：只鎖填好譯名的話者行，並算看過');
+      assert.match(await page.textContent('#progress'), /^已看 1 \/ 4（25%）/, stageName + '：話者行不用光標走過就算看過');
+      // 寫進進度文件，重開頁面後鎖定和看過都還在
+      assert.deepEqual(await S(async () => BC.disk.fromCsv(await (await BC.app.S.disk.handle.getFile()).text()).rows.map((r) => [!!r.lock, !!r.seen])), [[true, true], [false, false], [false, false], [false, false]], stageName + '：進度文件裡要有鎖定和看過');
+      await page.reload();
+      await page.waitForSelector('#grid .row .c-zh textarea');
+      assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), [[true, true], [false, false], [false, false], [false, false]], stageName + '：重開後還在');
+    }
+    // 鎖著的話者行改不了；解鎖之後可以改
+    await S(() => BC.grid.setZh(BC.app.S.rows[0], '改不動'));
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '玄德');
+    await S(() => { const r = BC.app.S.rows[0]; BC.grid.toggleLock(r); BC.grid.setZh(r, '劉備'); });
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '劉備');
+    await importFile(f, '初翻');
+    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), [[true, false], [false, false], [true, false], [true, false]], '初翻照舊：導入時有內容的都鎖');
+    log('話者行', '校對、回看導入時鎖上並算看過；沒有譯名的、標籤不完全一樣的不鎖；初翻照舊');
   }
   // ---------- 週報裡的「【待統一】」：抄作業的行還沒有譯文時寫上，每個空著的譯文列都寫 ----------
   {

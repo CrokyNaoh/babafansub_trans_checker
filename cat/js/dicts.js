@@ -42,6 +42,8 @@
     const has = note === first || note.startsWith(first + '\n');
     return { kind, head: has ? first : '', rest: has ? note.slice(first.length + 1) : note };
   }
+  /** 標籤列寫著【話者】的行：這一行的原文是說話的人名，譯名派發時已經填好 */
+  const isSpeakerTag = (tag) => /^【(話者|话者)】$/.test(String(tag == null ? '' : tag).trim());
   /** 把使用者寫的備註和原有的標記拼回一格 */
   const withMark = (row, text) => { const m = rowMark(row); return m.head ? m.head + (text ? '\n' + text : '') : text; };
 
@@ -208,5 +210,5 @@
     return name.trim() || base;
   }
 
-  BC.dicts = { tableName, rowMark, withMark, MARK_TITLE, detectCols, parseTermRows, parseTermFile, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig, INFO_ROWS };
+  BC.dicts = { tableName, rowMark, withMark, isSpeakerTag, MARK_TITLE, detectCols, parseTermRows, parseTermFile, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig, INFO_ROWS };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);
