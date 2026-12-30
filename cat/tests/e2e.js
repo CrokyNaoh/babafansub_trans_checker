@@ -1113,23 +1113,36 @@ const log = (...a) => console.log('·', ...a);
   // 一路 Tab 走 20 行，不能多出任何譯文
   for (let k = 0; k < 20; k++) await page.keyboard.press('Tab');
   assert.deepEqual(await snap(), { locked: 1, done: 3, total: 200 });
-  // 用快捷鍵一路往下走：當前行不會貼在表格最底下（落到最下面四分之一就自動往上滾，停在離頂約三分之一處）；往上走時對稱
+  // 用快捷鍵一路往下走：當前行不會貼在表格最底下。兩個比例都從同一側量：下邊緣進了離底四分之一，就滾到下邊緣離底約三分之一；
+  // 每次只挪一小段，不能一下跳大半屏。往上走時對稱（上邊緣、離頂）
   {
-    const where = () => S(() => { const g = document.getElementById('grid'), b = g.getBoundingClientRect(), r = BC.app.S.active.el.getBoundingClientRect(); return { top: (r.top - b.top) / b.height, bottom: (r.bottom - b.top) / b.height, scroll: g.scrollTop, max: g.scrollHeight - g.clientHeight, i: BC.app.S.active.i }; });
+    const where = () => S(() => { const g = document.getElementById('grid'), b = g.getBoundingClientRect(), r = BC.app.S.active.el.getBoundingClientRect(); return { top: (r.top - b.top) / b.height, bottom: (r.bottom - b.top) / b.height, scroll: g.scrollTop, max: g.scrollHeight - g.clientHeight, height: b.height, i: BC.app.S.active.i }; });
     let scrolled = 0, last = (await where()).scroll;
     for (let k = 0; k < 30; k++) {
       await page.keyboard.press('Tab');
       const w = await where();
       assert.ok(w.bottom <= 0.75 + 0.01 || w.scroll >= w.max - 1, '往下走到第 ' + w.i + ' 行時它貼在底部：' + JSON.stringify(w));
-      if (w.scroll !== last) { scrolled++; assert.ok(Math.abs(w.top - 1 / 3) < 0.02 || w.scroll >= w.max - 1, '自動滾動後當前行應在離頂約三分之一處：' + JSON.stringify(w)); }
+      if (w.scroll !== last) {
+        scrolled++;
+        assert.ok(Math.abs(w.bottom - 2 / 3) < 0.02 || w.scroll >= w.max - 1, '自動滾動後當前行的下邊緣應在離底約三分之一處：' + JSON.stringify(w));
+        assert.ok(w.scroll - last < w.height * 0.2, '一次只挪一小段，不能跳大半屏：挪了 ' + (w.scroll - last) + '，表格高 ' + w.height);
+      }
       last = w.scroll;
     }
-    assert.ok(scrolled >= 2, '往下走 30 行應該自動滾過幾次，實際 ' + scrolled);
+    assert.ok(scrolled >= 5, '往下走 30 行應該一小段一小段地滾很多次，實際 ' + scrolled);
+    let up = 0; last = (await where()).scroll;
     for (let k = 0; k < 30; k++) {
       await page.keyboard.press('Shift+Tab');
       const w = await where();
       assert.ok(w.top >= 0.25 - 0.01 || w.scroll <= 1, '往上走到第 ' + w.i + ' 行時它貼在頂部：' + JSON.stringify(w));
+      if (w.scroll !== last) {
+        up++;
+        assert.ok(Math.abs(w.top - 1 / 3) < 0.02 || w.scroll <= 1, '往上自動滾動後當前行的上邊緣應在離頂約三分之一處：' + JSON.stringify(w));
+        assert.ok(last - w.scroll < w.height * 0.2, '往上也只挪一小段：挪了 ' + (last - w.scroll));
+      }
+      last = w.scroll;
     }
+    assert.ok(up >= 5, '往上走 30 行也應該滾很多次，實際 ' + up);
     // 用鼠標點靠近底部的行：不滾
     const before = (await where()).scroll;
     const lowIdx = await S(() => { const g = document.getElementById('grid').getBoundingClientRect(); const R = BC.app.S.rows.filter((r) => r.rendered && !r.el.hidden && !r.lock); const hit = R.filter((r) => { const b = r.el.getBoundingClientRect(); return b.top > g.top + g.height * 0.8 && b.bottom < g.bottom - 4; })[0]; return hit ? hit.i : -1; });
@@ -2105,6 +2118,36 @@ const log = (...a) => console.log('·', ...a);
       log('六萬行時的內存 MB', JSON.stringify({ jsHeap: heap, rendererRss: Math.max(0, ...rss) }));
     } catch (e) { log('六萬行時的內存', '讀不到：' + e.message); }
     await page.evaluate(() => { const A = BC.app.S; A.rows = window.__keepRows; delete window.__keepRows; BC.grid.mount(A); });
+  }
+  // ---------- Ctrl+數字 套用右側的譯文：原文相同的其他行在前、相似句在後；一種譯文只編一個號；快捷鍵寫在「套用」按鈕上 ----------
+  {
+    const line = (ja, zh) => ['f', '紅色', '', '', ja, zh || '', '', '', ''];
+    const f = await mk('picks.xlsx', [line('ワンワン！'), line('ワンワン！', '汪汪！'), line('ワンワン！', '汪汪！'), line('ワンワン！'), line('ワンワンワン！', '汪汪汪！'), line('ワンワン！', '汪！汪！')]);
+    await importFile(f, '校對');
+    await rowLoc(0).locator('textarea').click();
+    await page.waitForFunction(() => /Ctrl\+3/.test(document.getElementById('panel').textContent), null, { timeout: 10000 });
+    const btns = () => page.$$eval('#panel .sim', (els) => els.map((e) => { const b = e.querySelector('button.mini'); return [e.querySelector('.sim-zh').textContent, b ? b.textContent : null]; }));
+    assert.deepEqual(await btns(), [['汪汪！', '套用Ctrl+1'], ['汪汪！', '套用Ctrl+1'], ['（空）', null], ['汪！汪！', '套用Ctrl+2'], ['汪汪汪！', '套用Ctrl+3']],
+      '原文相同的在前，相同的譯文同一個號，沒翻譯的不編號，相似句接著編');
+    await page.keyboard.press('Control+3');
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '汪汪汪！', 'Ctrl+3 套用相似句的譯文');
+    await page.keyboard.press('Control+2');
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '汪！汪！', 'Ctrl+2 套用原文相同的那一行的譯文');
+    await page.keyboard.press('Control+9');
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '汪！汪！', '沒有第 9 個：什麼都不做');
+    // 按完之後面板上的編號就是下一次按鍵會用的編號（和看到的一致）
+    const shown = await btns(), n = shown.find((x) => x[0] === '汪汪！' && x[1]);
+    await page.keyboard.press('Control+' + n[1].replace('套用Ctrl+', ''));
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '汪汪！', '按鈕上寫的是幾，按幾就套用哪一個');
+    // 鎖定的行不能套用
+    await page.keyboard.press('Control+l');
+    assert.ok((await btns()).every((x) => x[1] === null), '鎖定後沒有套用按鈕');
+    await page.keyboard.press('Control+1'); await page.keyboard.press('Control+2');
+    assert.equal(await S(() => BC.app.S.rows[0].zh), '汪汪！', '鎖定的行按快捷鍵也不改');
+    await page.keyboard.press('Control+l');
+    await page.screenshot({ path: path.join(outDir, 'picks.png') });
+    await page.evaluate(() => document.activeElement.blur());
+    log('套用的快捷鍵', JSON.stringify(shown));
   }
   // ---------- 不用翻的原文：只由引號、括號、問號歎號、成對的省略號和破折號等組成的，光標經過就成為譯文 ----------
   {

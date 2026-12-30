@@ -46,15 +46,38 @@
   }
 
   /** 稿件裡原文完全相同的其他行：譯文不一樣的排前面並標出 */
+  /** 「原文相同的其他行」裡列出來的那幾行，按顯示的先後 */
+  function dupShown(row) {
+    const differs = (o) => row.zh !== '' && o.zh !== '' && !BC.grid.sameZh(o.zh, row.zh);
+    return BC.grid.dupOthers(row).slice().sort((a, b) => differs(b) - differs(a) || a.i - b.i).slice(0, 8);
+  }
+  /**
+   * Ctrl+數字 能套用的譯文，按面板上從上到下的順序：先是「原文相同的其他行」裡有譯文的，接著是相似句。
+   * 一種譯文只佔一個號（後面再出現同樣的譯文沿用前面的號）；沒翻譯的不編號。結果記在 row.picks，按鍵時從這裡取。
+   * 以前只有相似句有快捷鍵，原文完全相同、最該直接套用的反而只能用鼠標點
+   */
+  function picksOf(row) {
+    const list = [];
+    const add = (zh) => { if (zh && !list.includes(zh)) list.push(zh); };
+    for (const o of dupShown(row)) add(o.zh);
+    if (row.hits && row.hitStamp === S.tmStamp) for (const hit of row.hits) add(hit.zh);
+    row.picks = list;
+    return list;
+  }
+  /** 「套用」按鈕：前九個把快捷鍵直接寫在按鈕上，使用者不用另外去記有這個快捷鍵 */
+  function applyBtn(row, zh, picks) {
+    const n = picks.indexOf(zh) + 1;
+    return n >= 1 && n <= 9 ? btn('mini', ['套用', h('kbd', null, 'Ctrl+' + n)], () => BC.grid.setZh(row, zh), 'Ctrl+' + n) : btn('mini', '套用', () => BC.grid.setZh(row, zh));
+  }
   function dupList(row) {
     const others = BC.grid.dupOthers(row);
-    if (!others.length) return null;
+    if (!others.length) { picksOf(row); return null; }
     const differs = (o) => row.zh !== '' && o.zh !== '' && !BC.grid.sameZh(o.zh, row.zh);
-    const sorted = others.slice().sort((a, b) => differs(b) - differs(a) || a.i - b.i).slice(0, 8);
+    const sorted = dupShown(row), picks = picksOf(row);
     return section('原文相同的其他行（共 ' + others.length + ' 行）', sorted.map((o) => h('div', { class: 'sim' + (differs(o) ? ' conflict' : '') },
       h('div', { class: 'sim-head' }, h('b', { class: differs(o) ? '' : 'full' }, differs(o) ? '譯文不同' : o.zh === '' ? '未翻譯' : row.zh === '' ? '已翻譯' : '譯文相同'),
         btn('link', '第 ' + o.r + ' 行', () => BC.app.jumpTo(o.i), '跳到這一行'),
-        o.zh !== '' && o.zh !== row.zh && !row.lock ? btn('mini', '套用', () => BC.grid.setZh(row, o.zh)) : null),
+        o.zh !== '' && o.zh !== row.zh && !row.lock ? applyBtn(row, o.zh, picks) : null),
       // 原文不是一字不差（差在換行、全角空格、控制碼、注音讀音）時把它也列出來，免得不知道為什麼算相同
       o.ja !== row.ja ? h('div', { class: 'sim-ja', lang: 'ja' }, o.ja) : null,
       h('div', { class: 'sim-zh' }, o.zh || '（空）'))));
@@ -72,12 +95,13 @@
     const box = h('div', { class: 'sim-box' });
     const show = (hits) => {
       box.textContent = '';
+      const picks = picksOf(row);
       if (!hits.length) { box.append(h('div', { class: 'muted' }, '沒有相似度 60% 以上的句子')); return; }
-      hits.forEach((hit, k) => {
+      hits.forEach((hit) => {
         box.append(h('div', { class: 'sim' },
           h('div', { class: 'sim-head' }, h('b', { class: hit.score === 1 ? 'full' : '' }, pct(hit.score)),
             hit.row != null ? btn('link', hit.src, () => BC.app.jumpTo(hit.row), '跳到這一行') : h('span', { class: 'muted' }, hit.src),
-            row.lock ? null : btn('mini', '套用', () => BC.grid.setZh(row, hit.zh), 'Ctrl+' + (k + 1))),
+            row.lock ? null : applyBtn(row, hit.zh, picks)),
           h('div', { class: 'sim-ja', lang: 'ja' }, hit.score === 1 ? hit.ja : BC.tm.diff(row.ja, hit.ja).map((p) => (p.diff ? h('mark', null, p.text) : p.text))),
           h('div', { class: 'sim-zh' }, hit.zh)
         ));

@@ -522,8 +522,12 @@
   function easeInto(row, dir) {
     const g = gridEl.getBoundingClientRect(), r = row.el.getBoundingClientRect();
     if (!g.height) return;
-    if (dir > 0 && r.bottom > g.bottom - g.height * EASE_EDGE) gridEl.scrollTop += r.top - (g.top + g.height * EASE_REST);
-    else if (dir < 0 && r.top < g.top + g.height * EASE_EDGE) gridEl.scrollTop += r.bottom - (g.bottom - g.height * EASE_REST);
+    // 兩個比例都從同一側量（用戶 2026-12-30 糾正）：往下走，下邊緣進了離底四分之一，就滾到下邊緣離底三分之一；
+    // 往上走，上邊緣進了離頂四分之一，就滾到上邊緣離頂三分之一。每次只挪一小段，當前行穩在同一側的三分之一附近。
+    // 以前是滾到「對面一側」的三分之一，一次跳大半屏，眼睛要重新找位置。
+    // 很高的行（比三分之二個表格還高）：以看得見開頭為準，不把它的上邊緣推出去
+    if (dir > 0 && r.bottom > g.bottom - g.height * EASE_EDGE) gridEl.scrollTop += Math.min(r.bottom - (g.bottom - g.height * EASE_REST), r.top - g.top);
+    else if (dir < 0 && r.top < g.top + g.height * EASE_EDGE) gridEl.scrollTop += r.top - (g.top + g.height * EASE_REST);
   }
 
   /** 光標在螢幕上的位置。底層的上色文字和輸入框逐字對齊，所以用底層文字來量 */
@@ -599,11 +603,11 @@
     if (altKey && pressed === 'ArrowUp') return go(-1);
     if (ctrlKey && !altKey && !shiftKey && isL) { ev.preventDefault(); toggleLock(row); return; }
     if (pressed === 'Insert' && ctrlKey) { ev.preventDefault(); setZh(row, row.ja); return; }
-    // Ctrl+1～9：套用右側第 n 個相似句
+    // Ctrl+1～9：套用右側面板上標著這個快捷鍵的譯文（原文相同的其他行在前，相似句在後；見 panel.js 的 picksOf）
     if (ctrlKey && !altKey && !shiftKey && /^[1-9]$/.test(pressed)) {
-      const hit = (row.hits || [])[+pressed - 1];
+      const zh = (row.picks || [])[+pressed - 1];
       ev.preventDefault();
-      if (hit) setZh(row, hit.zh);
+      if (zh) setZh(row, zh);
     }
   }
 

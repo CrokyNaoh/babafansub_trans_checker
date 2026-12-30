@@ -410,6 +410,7 @@ i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 
 .sim-head { display: flex; gap: 8px; align-items: center; margin-bottom: 2px; font-size: 12.5px; }
 .sim-head b { color: var(--warn); font-variant-numeric: tabular-nums; } .sim-head b.full { color: var(--ok); }
 .sim-head button.mini { margin-left: auto; }
+.sim-head button.mini kbd { margin-left: 5px; padding: 0 4px; border: 1px solid var(--btn-line); border-radius: 3px; background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--ink-2); font: inherit; font-size: 11px; }
 .sim-ja { color: var(--muted); font-size: 13px; white-space: pre-wrap; }
 .sim-ja mark { background: var(--hl); color: inherit; border-radius: 2px; }
 .sim-zh { white-space: pre-wrap; }

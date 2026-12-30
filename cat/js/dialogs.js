@@ -565,7 +565,7 @@
       ['Enter／Shift+Enter', '下一行／上一行（和 Excel 一樣；Tab／Shift+Tab、Alt+↓／Alt+↑ 也可以）'],
       ['Alt+Enter', '格內換行'],
       ['Ctrl+Shift+L', '在光標處列出這一格的術語，↑↓ 選擇，Enter 或 Tab 插入，Esc 關閉'],
-      ['Ctrl+1～6', '套用右側第幾個相似句'],
+      ['Ctrl+1～9', '套用右側的譯文：「套用」按鈕上寫著是第幾個（原文相同的其他行、相似句）'],
       ['Ctrl+Insert', '直接採用原文（右側也有同名按鈕）'],
       ['Ctrl+L', '鎖定或解鎖這一行'],
       ['Ctrl+F／Ctrl+H', '查找和替換：Enter 下一處，Shift+Enter 上一處，Esc 收起並把光標放到找到的地方'],
