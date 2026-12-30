@@ -335,6 +335,13 @@ i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 
    每套外觀、灰色原文裡各用各的顏色（--cd／--cd-ghost）：灰色原文本身就是灰的，再淡就看不見，所以那裡反而略深一點。
    用戶 2026-12-29 在對比頁裡定的是「E：很淡的藍灰」。另一個他也覺得可以的是「B：暖灰」，要換時把四個值改成：
      默認和淺色圓角 --cd: #a39684; --cd-ghost: #a08a6c;　暗色 --cd: #8f8574; --cd-ghost: #8a7d68; */
+/* 回看、統一階段標出刪掉了什麼（用戶 2026-12-30 選的方案 3）：記號都畫在現有的字上，不佔位置、不改字寬。
+   xcut：這個字的左邊緣一道紅色豎線，表示它前面刪了字；xcut-end：右邊緣，表示句尾刪了字；xswap：紅色底線，表示這幾個字是換上去的 */
+.c-zh .xcut { box-shadow: inset 2px 0 0 var(--err); }
+.c-zh .xcut-end { box-shadow: inset -2px 0 0 var(--err); }
+.c-zh .xswap { box-shadow: inset 0 -2px 0 var(--err); }
+.c-zh .xcut.xcut-end { box-shadow: inset 2px 0 0 var(--err), inset -2px 0 0 var(--err); }   /* 同一個字前後都刪過 */
+.tip-item.t-cut .tip-text, .tip-item.t-cutEnd .tip-text, .tip-item.t-swap .tip-text { color: var(--del); }
 .cd { color: var(--cd); }
 .c-zh.ghost .cd { color: var(--cd-ghost); }
 /* 虛線只給原文列的控制碼：只有它可以把鼠標移上去、點「插入到譯文」。有虛線＝可以點 */

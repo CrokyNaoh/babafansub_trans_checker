@@ -4,7 +4,9 @@
   'use strict';
   const { h } = BC.ui;
   const ck = BC.checker;
-  const PRIO = ['err', 'kana', 'rep', 'termMiss', 'warn', 'term', 'trans', 'code', 'ruby'];
+  // cut、cutEnd、swap：回看、統一階段標出「刪掉了什麼」的記號（見 cutMarks），不是檢查出來的問題，排在最後
+  const PRIO = ['err', 'kana', 'rep', 'termMiss', 'warn', 'term', 'trans', 'code', 'ruby', 'swap', 'cut', 'cutEnd'];
+  const CUT_CLASS = { cut: ' xcut', cutEnd: ' xcut-end', swap: ' xswap' };
   const isMarkup = (m) => m.type === 'code' || m.type === 'ruby';
   const TAIL = '\u200b';
   let S = null;          // 由 app 設置的共用狀態
@@ -16,6 +18,45 @@
   /** 這一格是否以灰色顯示原文：開了「顯示原文」、譯文是空的、沒有鎖定。灰色原文只是顯示，不是內容。 */
   const ghostable = (row) => !!S.proj.ghost && row.zh === '' && !row.lock;
 
+  /**
+   * 從 a（對照稿）改成 b（現在的譯文）時刪掉、換掉了什麼，做成帶說明的標記（放進 row.zm，懸浮框就能顯示）。
+   * 譯文格是底層顯示加透明輸入框、逐字對齊的，記號不能佔位置，所以都掛在現有的字上：
+   *   換掉的（刪了又加）：標在換上去的那幾個字上（swap，紅色底線）；
+   *   純粹刪掉的：標在刪除位置後面那個字的左邊緣（cut）；後面沒有字（句尾、行尾）就標在前面那個字的右邊緣（cutEnd）。
+   * 換行符在畫面上沒有寬度，記號掛在它上面看不見也指不到，所以一律避開：改掛到同一行前面的字，沒有就掛到後面第一個字。
+   * 整格刪空了沒有字可掛，不標（格子本身是空的，外框已經表示改過）
+   */
+  function cutMarks(a, b) {
+    const out = [];
+    if (b === '') return out;
+    // 換行、空格在懸浮框裡看不見，換成看得見的記號
+    const show = (t) => t.replace(/\n/g, '↵').replace(/\u3000/g, '□').replace(/ /g, '␣');
+    const NL = '\n';
+    /** p 這個位置上的字：[起, 止)；到了結尾或是換行返回 null */
+    const at = (p) => (p >= b.length || b[p] === NL ? null : [p, p + String.fromCodePoint(b.codePointAt(p)).length]);
+    /** 緊挨在 p 前面的那個字；p 在開頭或前面是換行返回 null */
+    const before = (p) => {
+      if (p <= 0) return null;
+      const lo = p >= 2 && b.charCodeAt(p - 1) >= 0xdc00 && b.charCodeAt(p - 1) <= 0xdfff && b.charCodeAt(p - 2) >= 0xd800 && b.charCodeAt(p - 2) <= 0xdbff ? p - 2 : p - 1;
+      return b[lo] === NL ? null : [lo, p];
+    };
+    const skipNl = (p) => { while (p < b.length && b[p] === NL) p++; return p; };
+    const backNl = (p) => { while (p > 0 && b[p - 1] === NL) p--; return p; };
+    const add = (r, type, tip) => out.push({ s: r[0], e: r[1], type, tip });
+    for (const c of BC.tm.changes(a, b)) {
+      if (!c.old) continue;   // 只是加了字：底色已經標出來了
+      const put = b.slice(c.s, c.e), old = show(c.old);
+      if (put.replace(/\n/g, '') !== '') { add([c.s, c.e], 'swap', '原來是：' + old); continue; }
+      // 純粹刪掉，或換上去的只有換行
+      const what = put ? '原來是：' + old + '（現在是換行）' : '';
+      let r;
+      if (!put && (r = at(c.s))) add(r, 'cut', '這裡刪掉了：' + old);
+      else if ((r = before(c.s))) add(r, 'cutEnd', what || (c.s >= b.length ? '後面刪掉了：' : '這一行末尾刪掉了：') + old);
+      else if ((r = at(skipNl(c.e)))) add(r, 'cut', what || '前面刪掉了：' + old);
+      else if ((r = before(backNl(c.s)))) add(r, 'cutEnd', what || '後面刪掉了：' + old);
+    }
+    return out;
+  }
   /** 兩版文字的差異 → 標在新版（b）上的區段 */
   function diffMarks(a, b) {
     const out = [];
@@ -39,6 +80,8 @@
     const st = stage(), base = st === 'unify' ? row.v3 : row.zh0;
     row.changed = st !== 'first' && (st === 'unify' ? row.v3 !== '' && row.zh !== row.v3 : row.zh !== row.zh0);
     row.dm = row.changed ? diffMarks(base, row.zh) : [];
+    // 回看、統一階段：加的字有底色，但刪掉的字看不見——在刪除的位置留一個紅色小記號，鼠標放上去看刪了什麼
+    if (row.changed && (st === 'review' || st === 'unify')) row.zm = row.zm.concat(cutMarks(base, row.zh));
   }
 
   /**
@@ -127,6 +170,8 @@
         best = Math.min(best, PRIO.indexOf(marks[k].type));
         if (isMarkup(marks[k]) && !chg.includes(' cd')) chg += ' cd';   // 控制碼、注音外殼：淡化（和別的標記疊加時也淡）
         if (marks[k].type === 'code' && !chg.includes(' cdc')) chg += ' cdc';   // 控制碼另帶一個類：原文列裡它有虛線（可以點）
+        const cut = CUT_CLASS[marks[k].type];   // 刪除記號和別的標記疊在同一個字上時也要畫出來
+        if (cut && !chg.includes(cut)) chg += cut;
       }
       if (!ids.length && !chg) { el.append(t); continue; }
       const span = h('span', { class: (ids.length ? 'mk mk-' + PRIO[best] : '') + chg }, t);

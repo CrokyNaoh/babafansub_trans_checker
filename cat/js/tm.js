@@ -96,6 +96,32 @@
     return { add, query, get size() { return entries.length; } };
   }
 
+  /**
+   * 從 a 改成 b，改了哪幾處。每一處是 { s, e, old }：b 裡第 s 到 e 個位置（UTF-16 下標，可能是空的）換掉了 a 裡的 old（可能是空的）。
+   * old 是空的＝純粹加了字；s === e＝純粹刪了字；兩個都不空＝把 old 換成了別的。
+   * 和 diff 一樣按「字」比；太長的句子不比，返回空（調用方就不標刪除的位置）
+   */
+  function changes(a, b) {
+    if (a === b || a.length > 400 || b.length > 400) return [];
+    const A = Array.from(a), B = Array.from(b);
+    const m = A.length, n = B.length;
+    const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+    const out = [];
+    let i = 0, j = 0, pos = 0, cur = null;
+    const open = () => { if (!cur) cur = { s: pos, e: pos, old: '' }; return cur; };
+    const close = () => { if (cur) { out.push(cur); cur = null; } };
+    while (i < m || j < n) {
+      if (i < m && j < n && A[i] === B[j]) { close(); pos += B[j].length; i++; j++; }
+      else if (i < m && (j >= n || dp[i + 1][j] >= dp[i][j + 1])) { open().old += A[i]; i++; }
+      else { open(); pos += B[j].length; cur.e = pos; j++; }
+    }
+    close();
+    return out;
+  }
+
   /** 標出 b 相對於 a 不同的字：返回 b 的片段 [{ text, diff }] */
   function diff(a, b) {
     if (a.length > 400 || b.length > 400) return [{ text: b, diff: a !== b }];
@@ -120,5 +146,5 @@
     return out;
   }
 
-  BC.tm = { create, norm, similarity, diff };
+  BC.tm = { create, norm, similarity, diff, changes };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

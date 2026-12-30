@@ -493,3 +493,17 @@ test('checker: 控制碼的個數要和原文一致（每種分開數）；注�
   const ja = '#Color[23]#Ruby[町,マチ]へ';
   assert.deepEqual(checker.markupMarks(ja).map((m) => [m.type, ja.slice(m.s, m.e)]), [['code', '#Color[23]'], ['ruby', '#Ruby['], ['ruby', ',マチ]']]);
 });
+
+test('tm.changes: 改了哪幾處，連刪掉的內容一起給出', () => {
+  const { changes } = globalThis.BC.tm;
+  assert.deepEqual(changes('一樣', '一樣'), []);
+  assert.deepEqual(changes('本作為收錄了', '本作收錄了'), [{ s: 2, e: 2, old: '為' }]);                 // 純刪除：位置在「收」前面
+  assert.deepEqual(changes('，將其合二為一', '，推出合二為一'), [{ s: 1, e: 3, old: '將其' }]);       // 換掉
+  assert.deepEqual(changes('你好', '你好啊'), [{ s: 2, e: 3, old: '' }]);                               // 純粹加字
+  assert.deepEqual(changes('你好啊。', '你好'), [{ s: 2, e: 2, old: '啊。' }]);                         // 刪的是句尾
+  assert.deepEqual(changes('甲乙丙', ''), [{ s: 0, e: 0, old: '甲乙丙' }]);
+  // 佔兩個單位的字：下標按 UTF-16 算，不能把一個字劈開
+  assert.deepEqual(changes('𠮷野家很好', '𠮷野很好'), [{ s: 3, e: 3, old: '家' }]);
+  assert.deepEqual(changes('好𠮷', '好'), [{ s: 1, e: 1, old: '𠮷' }]);
+  assert.deepEqual(changes('字'.repeat(401), '字'), [], '太長的不比');
+});

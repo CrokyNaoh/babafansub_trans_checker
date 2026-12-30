@@ -1410,7 +1410,9 @@
     if (!cells) { exportResult({ skipped }); return; }
     const formulas = [];   // 表格裡是公式的格：跳過不寫，其餘照常導出
     const out = await X.patchCols(wb, proj.sheetIdx, byCol, formulas);
-    const name = proj.fileName.replace(/\.xlsx$/i, '') + '_' + (STAGE_NAME[stage] || '初翻') + '_' + stamp() + '.xlsx';
+    // 文件名帶上顏色：幾個人交上來的才分得出是誰的（和週報的文件名同一個順序）。
+    // 稿件沒有顏色（表格沒有顏色列、按「全部」導入、統一階段）時不寫這一段
+    const name = wd.safeName([proj.fileName.replace(/\.xlsx$/i, ''), stage === 'unify' ? '' : proj.color || '', STAGE_NAME[stage] || '初翻', stamp()].filter(Boolean).join('_')) + '.xlsx';
     download(out, name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     const missing = [];
     if (stage === 'first' && !(cols.first >= 0)) missing.push('初翻留檔');

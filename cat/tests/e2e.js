@@ -840,6 +840,7 @@ const log = (...a) => console.log('·', ...a);
   assert.ok(exportText.includes(dl.suggestedFilename()) && /寫回 \d+ 格/.test(exportText) && /下載文件夾/.test(exportText), '導出結果要寫明文件名和去向：' + exportText);
   const out = path.join(outDir, 'export.xlsx');
   await dl.saveAs(out);
+  assert.match(dl.suggestedFilename(), /^scenario_紅色_初翻_\d{4}-\d{4}\.xlsx$/, '交稿的文件名要帶顏色：' + dl.suggestedFilename());
   log('導出', dl.suggestedFilename(), fs.statSync(out).size, 'bytes', Date.now() - t, 'ms');
   const mem = await page.evaluate(() => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null));
   log('JS 記憶體 MB', mem);
@@ -959,6 +960,7 @@ const log = (...a) => console.log('·', ...a);
     acceptNext();
     const [d] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#btn-export')]);
     await closeExport();
+    exportTo.lastName = d.suggestedFilename();
     const file = path.join(outDir, name);
     await d.saveAs(file);
     return sheetOf(file);
@@ -1814,7 +1816,54 @@ const log = (...a) => console.log('·', ...a);
     for (const [r, c] of out) for (const k of [0, 1, 2, 3, 4, 6, 7, 8]) if ((c[k] || '') !== ((src.get(r) || [])[k] || '')) touched++;
     for (const [r, c] of out) if (r !== 3 && (c[5] || '') !== ((src.get(r) || [])[5] || '')) touched++;
     assert.equal(touched, 0, '統一導出只能動改過的那一格');
+    assert.match(exportTo.lastName, /^unify_統一_\d{4}-\d{4}\.xlsx$/, '統一階段的文件名沒有顏色：' + exportTo.lastName);
     log('統一', '選項只在回看留檔有內容時出現；全部顏色 ' + (await U(() => BC.app.S.rows.length)) + ' 行；導出只動 1 格');
+    // ---- 刪掉了什麼：加的字有底色，刪的字看不見，所以在刪除的位置留紅色小記號，鼠標放上去看 ----
+    const cuts = (i) => U((k) => BC.app.S.rows[k].zm.filter((m) => ['swap', 'cut', 'cutEnd'].includes(m.type)).map((m) => [m.type, BC.app.S.rows[k].zh.slice(m.s, m.e), m.tip]), i);
+    assert.deepEqual(await cuts(1), [['swap', '你好', '原來是：哈囉']], '換掉的字：標在換上去的字上');
+    assert.deepEqual(await cuts(3), [], '只是加了字的不標');
+    assert.equal(await rowLoc(1).locator('.bd .xswap').evaluate((e) => [e.textContent, /inset/.test(getComputedStyle(e).boxShadow), e.classList.contains('hl-review')].join('|')), '你好|true|true');
+    {
+      // 譯文格上面蓋著透明的輸入框，鼠標實際落在輸入框上；工具是按鼠標的位置去找底下的標記的，所以直接把鼠標移到那個位置
+      const box = await rowLoc(1).locator('.bd .xswap').boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2);
+    }
+    await page.waitForSelector('#tip:visible');
+    assert.ok((await page.textContent('#tip')).includes('原來是：哈囉'), await page.textContent('#tip'));
+    await page.mouse.move(5, 5);
+    await U(() => BC.grid.setZh(BC.app.S.rows[2], '訂立畫'));        // 回看稿「訂立計畫」，刪掉中間的「計」
+    assert.deepEqual(await cuts(2), [['cut', '畫', '這裡刪掉了：計']]);
+    await U(() => BC.grid.setZh(BC.app.S.rows[2], '訂立'));          // 刪掉句尾的「計畫」
+    assert.deepEqual(await cuts(2), [['cutEnd', '立', '後面刪掉了：計畫']]);
+    assert.equal(await rowLoc(2).locator('.bd .xcut-end').count(), 1);
+    // 記號要真的畫在畫面上：有寬度、有紅線
+    const drawn = (sel) => rowLoc(2).locator('.bd ' + sel).evaluateAll((els) => els.map((e) => [e.textContent, e.getBoundingClientRect().width > 3, /inset/.test(getComputedStyle(e).boxShadow)]));
+    assert.deepEqual(await drawn('.xcut-end'), [['立', true, true]]);
+    await U(() => BC.grid.setZh(BC.app.S.rows[2], '訂立畫'));
+    assert.deepEqual(await drawn('.xcut'), [['畫', true, true]]);
+    // 刪的字正好在換行前：換行在畫面上沒有寬度，記號要掛到同一行前面的字上
+    await U(() => { const r = BC.app.S.rows[2]; r.v3 = '訂立啊\n計畫'; BC.grid.setZh(r, '訂立\n計畫'); });
+    assert.deepEqual(await cuts(2), [['cutEnd', '立', '這一行末尾刪掉了：啊']]);
+    assert.deepEqual(await drawn('.xcut-end'), [['立', true, true]]);
+    // 標點換成了換行
+    await U(() => { const r = BC.app.S.rows[2]; r.v3 = '訂立，計畫'; BC.grid.setZh(r, '訂立\n計畫'); });
+    assert.deepEqual(await cuts(2), [['cutEnd', '立', '原來是：，（現在是換行）']]);
+    // 譯文以換行結尾、刪的在最後；刪的是空格
+    await U(() => { const r = BC.app.S.rows[2]; r.v3 = '訂立\n\u3000 啊'; BC.grid.setZh(r, '訂立\n'); });
+    assert.deepEqual(await cuts(2), [['cutEnd', '立', '後面刪掉了：□␣啊']]);
+    // 同一個字前面、後面都刪過：兩邊的紅線都要在
+    await U(() => { const r = BC.app.S.rows[2]; r.v3 = '啊好啊'; BC.grid.setZh(r, '好'); });
+    assert.deepEqual((await cuts(2)).map((m) => m[0]).sort(), ['cut', 'cutEnd']);
+    assert.equal(await rowLoc(2).locator('.bd .xcut.xcut-end').evaluate((e) => getComputedStyle(e).boxShadow.split('inset').length - 1), 2, '左右兩道紅線都要畫出來');
+    await U(() => { const r = BC.app.S.rows[2]; r.v3 = '訂立計畫'; BC.grid.setZh(r, '訂立'); });
+    await U(() => BC.grid.setZh(BC.app.S.rows[2], ''));              // 整格刪空：沒有字可掛，不標，也不能報錯
+    assert.deepEqual(await cuts(2), []);
+    await U(() => BC.grid.setZh(BC.app.S.rows[2], '訂立計畫'));      // 改回和回看稿一樣：記號消失
+    assert.deepEqual([await cuts(2), await rowLoc(2).locator('.bd .xcut, .bd .xcut-end, .bd .xswap').count()], [[], 0]);
+    // 記號不改變字的位置：有記號和沒記號時，同一段文字的寬度一樣
+    assert.equal(await page.evaluate(() => { const mk = (cls) => { const s = document.createElement('span'); s.className = cls; s.textContent = '你好'; document.querySelector('#grid .c-zh .bd').append(s); const w = s.getBoundingClientRect().width; s.remove(); return w; }; return mk('') === mk('xswap') && mk('') === mk('xcut') && mk('') === mk('xcut-end'); }), true, '記號不能改變字寬');
+    await page.screenshot({ path: path.join(outDir, 'unify_cut.png'), clip: { x: 0, y: 0, width: 1500, height: 420 } });
     // 沒有回看稿的行（回看留檔是空的）：對照稿直說沒有，不能顯示成「回看把整句刪了」
     await U(() => BC.grid.showRow(BC.app.S.rows[1103]));
     await rowLoc(1103).locator('textarea').click();
