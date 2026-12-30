@@ -962,6 +962,7 @@
       paintSaved();
     } finally { lockUi(false); }
     await store.put('kv', id, 'last');
+    try { sessionStorage.setItem(TAB_PROJ, id); } catch (e) { /* 記不下來只是刷新後回不到這一份，不影響使用 */ }
     await markOutside(false);
     if (S.disk.granted) await syncDisk();
     if (S.proj && S.proj.id === id) restorePlace(S.proj);
@@ -971,6 +972,7 @@
   // ---------- 記住翻到哪了 ----------
   // 一份稿件幾千行、要做很多天：記下最後所在的行，下次打開回到那裡，不用自己記行號。只記在這台電腦的瀏覽器裡
   const placeKey = (proj) => 'babacat-at:' + proj.id;
+  const TAB_PROJ = 'babacat-tab-proj';   // 這個標籤頁開著的是哪份稿件（只記在這個標籤頁裡）
   function keepPlace() {
     if (!S.proj || !S.active) return;
     try { localStorage.setItem(placeKey(S.proj), String(S.active.r)); } catch (e) { /* 記不下來不影響使用 */ }
@@ -1612,9 +1614,18 @@
     document.getElementById('grid').addEventListener('focusin', () => setTimeout(keepPlace, 0));
     setInterval(() => snapshot(false), SNAP_MS);
 
-    const last = await store.get('kv', 'last');
-    // 自動接著上次的稿件；進度還沒存成本地文件的（舊版導入的）不自動打開，要先在稿件列表裡存進存檔文件夾
-    if (last && (await store.get('projects', last)) && (await store.get('kv', 'fileHandle:' + last))) await openProject(last);
+    // 自動接著上次的稿件；進度還沒存成本地文件的（舊版導入的）不自動打開，要先在稿件列表裡存進存檔文件夾。
+    // 「上次的稿件」先看這個標籤頁自己開過的那一份（刷新後回到自己的稿件）；全新的標籤頁才看整個瀏覽器最後打開的那一份。
+    // 以前只看後者：兩個標籤頁各開一份時，刷新其中一個，它會去搶另一個標籤頁正開著的稿件，被鎖攔下並報錯。
+    // 要自動打開的那一份正被別的標籤頁開著時，安靜地停在首頁——使用者並沒有要求打開它，不該報錯
+    const usable = async (id) => !!id && !!(await store.get('projects', id)) && !!(await store.get('kv', 'fileHandle:' + id));
+    let mine = '';
+    try { mine = sessionStorage.getItem(TAB_PROJ) || ''; } catch (e) { mine = ''; }
+    const pick = (await usable(mine)) ? mine : await store.get('kv', 'last');
+    if (!(await usable(pick))) return;
+    let held;
+    try { held = await lockProject(pick); } catch (e) { return; }
+    await openProject(pick, held);
   }
 
   BC.app = {

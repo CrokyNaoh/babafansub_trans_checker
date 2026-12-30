@@ -739,10 +739,15 @@ const log = (...a) => console.log('·', ...a);
     log('重選同一個進度文件', await page.textContent('#saved'));
   }
 
-  // 同一份稿件開第二個標籤頁：應該被擋下
+  // 第二個標籤頁：上次打開的稿件正被第一個標籤頁開著。使用者並沒有要打開它，所以安靜地停在首頁，不報錯；
+  // 他自己去點那份稿件時才擋下並說明
   const page2 = await ctx.newPage();
   await page2.goto(page_url);
-  await page2.waitForSelector('.toast.error');
+  await page2.waitForSelector('.wd-item');
+  await page2.waitForTimeout(500);
+  assert.deepEqual([await page2.$$eval('.toast.error', (e) => e.length), await page2.evaluate(() => !!BC.app.S.proj)], [0, false], '自動打開被佔著的稿件時不該報錯');
+  await page2.click('.wd-item:has-text("scenario・紅色・初翻")');
+  await page2.waitForSelector('.toast.error:has-text("已經在另一個標籤頁打開")');
   log('第二個標籤頁', await page2.textContent('.toast.error'));
   await page2.close();
 
@@ -2023,6 +2028,18 @@ const log = (...a) => console.log('·', ...a);
     assert.equal(await S(() => BC.app.S.rows[0].zh), '回看改了', '被擋住之後原來的稿件和譯文不變');
     for (let k = 0; k < 3 && await page.$('dialog[open] .dlg-head .x'); k++) await page.click('dialog[open] .dlg-head .x');
     log('文件名後綴', '導入時去掉；稿件名 chain・紅色・回看；再導出 ' + exportTo.lastName);
+  }
+  // ---------- 兩個標籤頁各開一份不同的稿件：刷新其中一個，要回到它自己的那一份 ----------
+  {
+    const open = async (name) => { const p = await ctx.newPage(); await p.goto(page_url); await p.waitForSelector('.wd-item'); await p.click('.wd-item:has-text("' + name + '")'); await p.waitForFunction((n) => document.getElementById('proj-name').textContent === n, name, { timeout: 60000 }); return p; };
+    const pA = await open('weekcopy・紅色・校對');
+    const pB = await open('codes2・紅色・初翻');     // 整個瀏覽器「最後打開的」現在是這一份
+    await pA.reload();
+    await pA.waitForFunction(() => document.getElementById('proj-name').textContent === 'weekcopy・紅色・校對', null, { timeout: 60000 });
+    assert.equal(await pA.$$eval('.toast.error', (e) => e.length), 0, '刷新後回到自己的稿件，不去搶另一個標籤頁的，也不報錯');
+    assert.equal(await pB.textContent('#proj-name'), 'codes2・紅色・初翻');
+    await pA.close(); await pB.close();
+    log('兩個標籤頁', '各開一份，刷新後回到自己的那一份');
   }
   // ---------- 工具本身的新版本：提示、下載、過舊必須更新 ----------
   {
