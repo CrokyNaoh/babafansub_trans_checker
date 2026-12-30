@@ -245,7 +245,7 @@
           terms.push(t);
         }
         const tip = g.ja + ' → ' + g.zh.join(' / ') + (g.note ? '（' + g.note + '）' : '');
-        marks.push(Object.assign(span(f.s, f.e - f.s), { type: t.used === false ? 'termMiss' : 'term', tip: t.used === false ? tip + '\n譯文沒有出現這個譯法' : tip }));
+        marks.push(Object.assign(span(f.s, f.e - f.s), { type: t.used === false ? 'termMiss' : 'term', tip: t.used === false ? tip + '\n術語沒照用' : tip }));
       }
     }
     if (C) {

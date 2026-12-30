@@ -64,12 +64,13 @@
     return box;
   }
   const TOAST_MAX = 4, TOAST_LONG = 30;
-  function toast(msg, type) {
+  // keep=true：不管多短都留著等人關
+  function toast(msg, type, keep) {
     const box = seatToasts(), text = String(msg);
     for (const old of [...box.children]) if (old.dataset.text === text) old.remove();   // 同一句不疊著出現
     const el = h('div', { class: 'toast ' + (type || 'info'), dataset: { text } }, type === 'error' ? icon('alert') : null, h('span', null, text));
-    // 長的錯誤說明幾秒鐘讀不完：留著，等使用者自己關
-    const sticky = type === 'error' && text.length >= TOAST_LONG;
+    // 長的錯誤說明幾秒鐘讀不完、要找人處理的不能錯過：留著，等使用者自己關
+    const sticky = type === 'error' && (keep === true || text.length >= TOAST_LONG || text.includes('負責人'));
     if (type === 'error') el.append(h('button', { type: 'button', class: 'toast-x', title: '關閉', 'aria-label': '關閉這條提示', onclick: () => el.remove() }, '×'));
     if (sticky) el.classList.add('sticky');
     box.append(el);
@@ -79,10 +80,31 @@
     if (!sticky) setTimeout(() => el.remove(), type === 'error' ? 9000 : 4000);
   }
 
+  // 瀏覽器和程序自己拋出的英文訊息不給使用者看，按種類換成下面的說法；工具自己寫的中文訊息照原樣
+  const OWN_TEXT = /[\u3400-\u9fff]/;
+  const RAW_TEXT = [
+    [(name, msg) => /Failed to fetch|NetworkError|aborted a request/i.test(msg) || name === 'NetworkError', '連不上，請稍後再試。'],   // AbortError 不算在這裡：寫文件被瀏覽器中止也是它，說成連不上會讓人找錯方向
+    [(name, msg) => name === 'SecurityError' || /user activation|user gesture/i.test(msg), '請再點一次。'],
+    [(name) => name === 'NotAllowedError', '沒有寫入許可，請點「允許」。'],
+    [(name) => name === 'NotFoundError', '找不到文件，可能被移走或改名了。'],
+    [(name) => ['NoModificationAllowedError', 'InvalidStateError', 'NotReadableError'].includes(name), '文件正被別的程序使用，請關掉 Excel 後再試。'],
+    [(name) => name === 'QuotaExceededError', '磁盤空間不足，請聯絡負責人。'],
+  ];
+  const isOwnText = (e) => OWN_TEXT.test((e && e.message) || String(e));
+  /** 例外要給使用者看的那句話。換掉原文時，把原文寫進 console，方便排查 */
+  function explain(e) {
+    const msg = (e && e.message) || String(e);
+    if (isOwnText(e)) return msg;
+    console.error(e);
+    const hit = RAW_TEXT.find(([test]) => test((e && e.name) || '', msg));
+    return hit ? hit[1] : '出錯了，請聯絡負責人。';
+  }
+
   /** 把例外轉成界面上的錯誤提示，避免靜默失敗 */
   function guard(fn) {
     return async (...args) => {
-      try { return await fn(...args); } catch (e) { toast((e && e.message) || String(e), 'error'); console.error(e); }
+      // 換過說法的系統錯誤很短，多半和存文件有關：留著，不自己消失
+      try { return await fn(...args); } catch (e) { toast(explain(e), 'error', !isOwnText(e)); console.error(e); }
     };
   }
 
@@ -156,5 +178,5 @@
     });
   }
 
-  BC.ui = { h, icon, tint, colorChip, toast, guard, download, fmtTime, fmtWhen, ago, stamp, dialog, busy, pickFile };
+  BC.ui = { h, icon, tint, colorChip, toast, guard, explain, download, fmtTime, fmtWhen, ago, stamp, dialog, busy, pickFile };
 })(globalThis.BC = globalThis.BC || {});

@@ -213,7 +213,7 @@
     for (const f of row.codeErr) list.push(f);
     const errs = list.length;
     if (st.miss) list.push('術語沒照用');
-    if (st.dup) list.push('原文相同的行譯文不一致');
+    if (st.dup) list.push('原文相同、譯文不同');
     // 術語沒照用和相同原文譯文不一致都只是提醒：很多時候是正常的，不和真正的錯誤搶注意力
     return { list, level: errs ? 'err' : 'info' };
   }
@@ -365,7 +365,7 @@
    */
   function edit(row, plan) {
     renderRow(row);
-    if (row.lock) { BC.ui.toast('第 ' + row.r + ' 行已鎖定，解鎖後才能修改（點行上的鎖，或按 Ctrl+L）', 'error'); return false; }
+    if (row.lock) { BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖。', 'error'); return false; }
     const ta = row.ta, before = row.zh;
     row.explicit = true;   // 由按鈕或快捷鍵明確寫入的內容，即使和原文相同也算譯文
     ta.focus();          // 取得焦點時，空格可能先被放進灰色原文，所以之後才讀目前的文字
@@ -550,7 +550,7 @@
   /** 在光標處列出這一格原文命中的術語，選一個插入到光標位置 */
   let pickRow = null, pickTop = 0;   // 術語列表是在哪一格、那一格當時的位置打開的
   function openTermPick(row) {
-    if (row.lock) { BC.ui.toast('第 ' + row.r + ' 行已鎖定，解鎖後才能修改（點行上的鎖，或按 Ctrl+L）', 'error'); return; }
+    if (row.lock) { BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖。', 'error'); return; }
     const list = [];
     for (const t of row.jr.terms) for (const zh of t.zh) list.push({ ja: t.ja, zh, mine: (t.mineZh || []).includes(zh) });
     // 術語後面接著列原文裡的控制碼，原樣插入
@@ -567,7 +567,7 @@
     const picking = BC.pick.isOpen();
     if (BC.pick.onKey(ev)) return;
     // 鎖定的格子打不了字：說一聲為什麼，不然像是工具沒反應
-    if (row.lock && String(pressed).length === 1 && !ctrlKey && !altKey && !ev.metaKey) BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖後才能改');
+    if (row.lock && String(pressed).length === 1 && !ctrlKey && !altKey && !ev.metaKey) BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖。');
     const isL = String(pressed).toLowerCase() === 'l' || code === 'KeyL';
     // Ctrl+Shift+L：列出這一格的術語（和 Trados 相同）；列表開著時再按一次是關掉
     if (ctrlKey && shiftKey && !altKey && isL) {
@@ -804,7 +804,7 @@
   /** 「空格顯示原文」開關：空格子用灰色顯示原文，還是留空。只是顯示，不動譯文 */
   function ghostSwitch() {
     return h('button', { type: 'button', id: 'btn-ghost', class: 'ghost-sw' + (S.proj.ghost ? ' on' : ''), role: 'switch', 'aria-checked': S.proj.ghost ? 'true' : 'false',
-      title: '空格子用灰色顯示原文（只是顯示，不會存成譯文）' }, h('i', { class: 'sw' }), h('span', { class: 'sw-text' }, '空格顯示原文'));
+      title: '空白格用灰色顯示原文' }, h('i', { class: 'sw' }), h('span', { class: 'sw-text' }, '空白格顯示原文'));
   }
 
   function onHeadClick(ev) {

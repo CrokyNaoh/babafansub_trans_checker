@@ -25,6 +25,10 @@
     onEdit, onCommit, onLock: () => syncFilterOptions(), onFilter: () => applyFilter(), onGhost: () => guard(toggleGhost)(),
   };
   const EMPTY_ERR = { err: {}, warn: {}, repeat: [], transhint: {} };
+  // 後台不認這個項目或密鑰（或表格沒寫對）時只說這一句：不解釋原因，不讓人猜
+  const DENIED = '項目非法，請聯絡負責人。';
+  const OFFLINE = '連不上，請稍後再試。';
+  const NOT_BACKED_UP = '⚠ 譯文沒能保存。請不要關閉頁面，並聯絡負責人。';
   const errText = (e) => (e && e.message) || String(e);
   const dirty = new Set();
   let saveTimer = 0, barTimer = 0, diskTimer = 0, diskRun = null, diskPending = false, releaseLock = null;
@@ -88,12 +92,12 @@
     if (!S.proj) { el.textContent = ''; return; }
     const d = S.disk;
     let text, level = '';
-    if (!disk.supported) { text = '⚠ 這個瀏覽器不能把稿件存成文件，請改用 Chrome 或 Edge'; level = 'warn'; }
+    if (!disk.supported) { text = '⚠ 這個瀏覽器不能用，請改用 Chrome 或 Edge 打開。'; level = 'warn'; }
     else if (!d.handle) { text = '⚠ 還沒有存進存檔文件夾，點此保存'; level = 'warn'; }
-    else if (!d.granted) { text = '⚠ 尚未寫入文件，點此允許存到「' + d.handle.name + '」'; level = 'warn'; }
-    else if (!d.ready && d.error) { text = '✖ 尚未寫入進度文件：' + d.error + '（點此處理）'; level = 'bad'; }
+    else if (!d.granted) { text = '⚠ 還不能保存，點此允許寫入「' + d.handle.name + '」'; level = 'warn'; }
+    else if (!d.ready && d.error) { text = '✖ 進度文件有問題，點此處理'; level = 'bad'; }
     else if (!d.ready) { text = '正在核對進度文件… ' + d.handle.name; }
-    else if (d.error) { text = '✖ 保存失敗（' + d.error + '），點此重試'; level = 'bad'; }
+    else if (d.error) { text = '✖ 沒保存成功，點此重試'; level = 'bad'; }
     else if (diskRun) { text = '保存中… ' + d.handle.name; }
     else if (dirty.size || diskTimer || d.rev !== (S.proj.rev || 0)) { text = '● 有修改未保存到文件' + (d.time ? '（上次 ' + fmtWhen(d.time) + '）' : '') + '　Ctrl+S 保存'; level = 'pending'; }
     else { text = '✔ 已保存 ' + d.handle.name + '　' + fmtWhen(d.time); level = 'ok'; }
@@ -128,7 +132,8 @@
     } catch (e) {
       backupFailed = true;
       if (S.proj === proj) rows.forEach((r) => dirty.add(r));
-      toast('瀏覽器備份寫入失敗：' + errText(e), 'error');
+      console.error('瀏覽器備份寫入失敗', e);
+      toast('⚠ 臨時備份沒寫成。請按 Ctrl+S，先不要關閉頁面，並聯絡負責人。', 'error');
       return;
     }
     if (S.proj === proj) scheduleDisk();
@@ -155,7 +160,7 @@
           // 寫入前確認文件沒有被別的程序（Excel、雲端同步等）改過；改過就停下來重新核對，不覆蓋
           if (d.mtime && (await disk.mtime(d.handle)) !== d.mtime) {
             d.ready = false;
-            setTimeout(() => { if (S.disk === d) syncDisk().catch((e) => toast(errText(e), 'error')); }, 0);
+            setTimeout(() => { if (S.disk === d) syncDisk().catch((e) => toast(BC.ui.explain(e), 'error', true)); }, 0);
             break;
           }
           await disk.write(d.handle, data);
@@ -171,11 +176,16 @@
           if (e && e.name === 'NotFoundError') {
             // 翻譯途中文件被刪除、改名或移走：重試也沒用，停下來讓使用者處理，不能讓譯文只留在瀏覽器裡
             d.ready = false; d.error = MISSING;
-            toast(MISSING + '。剛才的譯文還在這台電腦的備份裡，請點表格中間的「處理」。', 'error');
+            toast(backupFailed ? NOT_BACKED_UP : MISSING + '。剛才的譯文還在這台電腦裡的備份中，請點表格中間的「處理」。', 'error');
             break;
           }
-          d.error = errText(e);
-          if (first) toast('進度文件寫入失敗：' + errText(e) + '。譯文仍保存在瀏覽器裡，工具會每 30 秒自動重試。請確認文件沒有被 Excel 開著。', 'error');
+          d.error = BC.ui.explain(e);
+          console.warn('寫進度文件失敗', e);
+          // 按實際情況說：備份也沒寫成時，譯文哪裡都沒有；許可被收回時不會自動重試，要使用者點「允許」
+          if (first) toast(backupFailed ? NOT_BACKED_UP
+            : e && e.name === 'QuotaExceededError' ? '⚠ 沒能寫進進度文件：磁盤空間不足，請聯絡負責人。顯示「已保存」前不要關閉頁面。'
+            : !d.granted ? '⚠ 沒能寫進進度文件。請點表格中間的「允許」；顯示「已保存」前不要關閉頁面。'
+              : '⚠ 沒能寫進進度文件，譯文暫時只在瀏覽器裡。請關掉正開著它的 Excel，工具會自動重試。顯示「已保存」前不要關閉頁面。', 'error');
           break;
         }
       } while (diskPending && S.disk === d);
@@ -249,7 +259,7 @@
       S.snapRev = mark;
       S.snapSafe = strict === true;
     } catch (e) {
-      if (strict === true) throw new Error('無法替目前的狀態留還原點（' + errText(e) + '），已取消操作');
+      if (strict === true) { console.error('還原點寫入失敗', e); throw new Error('沒能留下還原點，已取消操作。請聯絡負責人。'); }
       console.error('還原點寫入失敗', e);
     }
   }
@@ -324,7 +334,7 @@
     // 還原點是按行存的：行號和原文都對得上才放得進去
     const fits = data && data.rows.length === S.rows.length && data.rows.every((r, i) => r.r === S.rows[i].r && r.ja === S.rows[i].ja);
     if (fits) { await snapshotOfFile(proj, data.rows); return '文件原本的內容已留在還原點裡'; }
-    if (!wd.ready()) throw new Error('這個文件原本的內容讀不懂，也沒有可用的存檔文件夾來另存它，為免丟失內容，沒有覆蓋');
+    if (!wd.ready()) throw new Error('沒能備份原來的文件，所以沒有覆蓋。請先選好存檔文件夾。');
     const copy = await wd.saveCopy(handle.name.replace(/\.csv$/i, '') + '_覆蓋前_' + stamp() + '.csv', await file.arrayBuffer());
     return '文件原本的內容已另存為「' + copy + '」';
   }
@@ -340,20 +350,20 @@
     const what = ({ r, mine }) => (str(r.zh) !== mine.zh ? ['譯文', mine.zh, r.zh] : str(r.note) !== mine.note ? ['備註', mine.note, r.note] : ['鎖定', mine.lock ? '已鎖定' : '未鎖定', r.lock ? '已鎖定' : '未鎖定']);
     const list = h('div', { class: 'diff-list' }, differ.slice(0, DIFF_SHOW).map((d) => {
       const [kind, here, there] = what(d);
-      return h('div', { class: 'diff-item' }, h('b', null, '行號 ' + d.mine.r + '　' + kind), h('div', null, '瀏覽器裡：' + cutAt(here, firstDiff(here, there))), h('div', null, '進度文件：' + cutAt(there, firstDiff(here, there))));
+      return h('div', { class: 'diff-item' }, h('b', null, '行號 ' + d.mine.r + '　' + kind), h('div', null, '這台電腦裡的備份：' + cutAt(here, firstDiff(here, there))), h('div', null, '進度文件：' + cutAt(there, firstDiff(here, there))));
     }));
-    const reason = why === 'older' ? '這個文件比工具上次保存的版本舊（可能被同步盤還原、被舊的副本覆蓋，或是在時鐘偏慢的電腦上存的），所以沒有自動採用。'
+    const reason = why === 'older' ? '這個文件比上次保存的舊，請看下面的差異再決定。'
       : why === 'outside' ? '這個文件在工具之外被改過（例如用 Excel 打開後保存）。Excel 可能會改壞一些內容，請看下面的差異再決定。'
-        : '可能的原因：從別台電腦帶回來、打開的是較早的備份，或上次關閉前最後幾分鐘的修改還沒存進文件（這種情況瀏覽器裡的內容較新）。';
+        : '可能的原因：從別台電腦帶回來、打開的是較早的備份，或上次關閉前最後幾分鐘的修改還沒存進文件（這種情況這台電腦裡的備份較新）。';
     return new Promise((resolve) => {
       const body = h('div', { class: 'form' },
-        h('div', null, '進度文件「' + S.disk.handle.name + '」和這台電腦瀏覽器裡保存的內容不一樣，共有 ' + differ.length + ' 行不同。'),
+        h('div', null, '進度文件「' + S.disk.handle.name + '」和這台電腦裡的備份不一樣，共有 ' + differ.length + ' 行不同。'),
         h('div', { class: 'muted' }, reason + '進度文件最後由本工具保存的時間：' + fmtTime(data.savedAt) + '。'),
         list,
         differ.length > DIFF_SHOW ? h('div', { class: 'muted' }, '還有 ' + (differ.length - DIFF_SHOW) + ' 行不同，這裡只列前 ' + DIFF_SHOW + ' 行。') : null,
         h('div', { class: 'muted' }, '不論選哪一邊，另一邊的內容都會留在還原點裡，選錯了可以退回。暫時不想決定可以直接關閉，工具在你決定前不會寫入這個文件。'));
-      const d = BC.ui.dialog('進度文件和瀏覽器裡的內容不同', body, [
-        { text: '用瀏覽器裡的內容（覆蓋進度文件）', onclick: (close) => { resolve('local'); close(); } },
+      const d = BC.ui.dialog('進度文件和這台電腦裡的備份不同', body, [
+        { text: '用這台電腦的備份（覆蓋進度文件）', onclick: (close) => { resolve('local'); close(); } },
         { text: '用進度文件的內容', onclick: (close) => { resolve('file'); close(); } }]);
       d.el.addEventListener('close', () => resolve(null));
     });
@@ -371,7 +381,7 @@
       await flush();
       let data;
       try { data = await disk.read(d.handle); d.mtime = await disk.mtime(d.handle); }
-      catch (e) { if (!stale()) d.error = e && e.name === 'NotFoundError' ? MISSING : errText(e); return; }
+      catch (e) { if (!stale()) d.error = e && e.name === 'NotFoundError' ? MISSING : BC.ui.explain(e); return; }
       if (stale()) return;
       if (!data) { d.ready = true; await writeDisk(); return; }
       if (data.project.id !== proj.id) { d.error = '這個文件屬於另一份稿件「' + str(data.project.name) + '」'; d.foreign = true; return; }
@@ -404,7 +414,7 @@
       const asked = !use;
       if (!use) use = await askDiverged(data, why);
       if (stale()) return;
-      if (!use) { d.error = '進度文件和瀏覽器裡的內容不同，還沒決定用哪一份'; return; }
+      if (!use) { d.error = '進度文件和這台電腦裡的備份不同，還沒決定用哪一份'; return; }
       if (use === 'file') {
         await adoptFile(data);
         d.ready = true; d.rev = proj.rev || 0; d.time = data.savedAt || Date.now();
@@ -420,7 +430,7 @@
         await writeDisk();
       }
     } catch (e) {
-      if (!stale()) d.error = errText(e);
+      if (!stale()) d.error = BC.ui.explain(e);
       throw e;
     } finally { lockUi(false); paintSaved(); }
   }
@@ -490,10 +500,11 @@
         try { other = await disk.read(before); }
         catch (e) {
           // 文件已經不在：只能用備份。其他原因（沒有許可、被別的程序佔用、內容讀不懂）不能當成沒有這個文件，要問過才用備份
-          if (!(e && e.name === 'NotFoundError') && !confirm('讀不到這份稿件原來的進度文件「' + before.name + '」（' + errText(e) + '），沒法確認它和這台電腦裡記的內容是不是一樣。\n如果那個文件比較新，請按「取消」，把它複製進存檔文件夾，再從「我的稿件」打開。\n\n仍然只用這台電腦裡記的內容另存嗎？')) throw new Error('已取消，沒有另存');
+          if (!(e && e.name === 'NotFoundError')) console.error('讀不到原來的進度文件', e);
+          if (!(e && e.name === 'NotFoundError') && !confirm('讀不到這份稿件原來的進度文件「' + before.name + '」，沒法確認它和這台電腦裡的備份是不是一樣。\n如果那個文件比較新，請按「取消」，把它複製進存檔文件夾，再從「我的稿件」打開。\n\n仍然只用這台電腦裡的備份另存嗎？')) throw new Error('已取消，沒有另存');
         }
         if (other && other.project.id === id && contentHash(other.rows.map(runtime(id))) !== contentHash(rows)) {
-          throw new Error('這份稿件原來的進度文件「' + before.name + '」和這台電腦裡記的內容不一樣，不能直接另存。請把那個文件複製進存檔文件夾，再從「我的稿件」打開它，工具會問你用哪一份。');
+          throw new Error('這份稿件原來的進度文件「' + before.name + '」和這台電腦裡的備份不一樣，不能直接另存。請把那個文件複製進存檔文件夾，再從「我的稿件」打開它，工具會問你用哪一份。');
         }
       }
       // 正開著的話先和原來的文件脫開，這期間不會再有東西寫進去
@@ -522,7 +533,9 @@
     const d = S.disk;
     BC.ui.dialog('進度文件需要處理', h('div', { class: 'form' },
       h('div', null, '「' + d.handle.name + '」：' + d.error),
-      h('div', { class: 'muted' }, '在你處理之前不能繼續翻譯，工具也不會寫入這個文件。這台電腦裡另有一份備份，是你上次翻到的內容。')), [
+      // 備份沒寫成時，不能說「備份是你上次翻到的內容」
+      backupFailed ? h('div', { class: 'export-warn' }, NOT_BACKED_UP)
+        : h('div', { class: 'muted' }, '在你處理之前不能繼續翻譯，工具也不會寫入這個文件。這台電腦裡另有一份備份，是你上次翻到的內容。')), [
       { text: '用備份在存檔文件夾另存一份', onclick: async (close) => { close(); await moveIntoWorkDir(S.proj.id, true); } },
       // 這個文件是另一份稿件的：不提供覆蓋，免得把那份稿件蓋掉
       d.foreign ? null : { text: '用目前的內容覆蓋這個文件', onclick: async (close) => {
@@ -562,7 +575,7 @@
 
   /** 從進度文件打開（換電腦、清除瀏覽器數據之後，或想改用某個備份時） */
   async function openFromFile() {
-    if (!disk.supported) throw new Error('這個瀏覽器不支持打開進度文件，請改用 Chrome 或 Edge');
+    if (!disk.supported) throw new Error('這個瀏覽器不能用，請改用 Chrome 或 Edge 打開。');
     const handle = await disk.pick();
     if (handle) await openFromHandle(handle);
   }
@@ -591,7 +604,6 @@
       }
     } catch (e) { if (held) held(); throw e; }
     await openProject(id, held);
-    if (!S.disk.granted) toast('已打開稿件。請點上方的保存狀態，允許把之後的修改寫回這個文件。');
   }
 
   // ---------- 詞庫 ----------
@@ -747,11 +759,13 @@
     const timer = setTimeout(() => ctl.abort(), wait || 20000);
     try {
       const res = await fetch(url, { cache: 'no-store', signal: ctl.signal });
-      // 404 的字樣後面要用來認「項目或密鑰不對」，保持原樣；其餘寫成看得懂的話
-      if (!res.ok) throw new Error(res.status === 404 ? '服務器返回 404' : '服務器暫時出錯（' + res.status + '），稍後會再試');
+      // 404 = 後台不認這個項目或密鑰：在錯誤對象上打標記（denied），不靠訊息裡的字樣判斷
+      if (res.status === 404) throw Object.assign(new Error(DENIED), { denied: true });
+      if (!res.ok) throw Object.assign(new Error(OFFLINE), { offline: true, raw: '服務器返回 ' + res.status });
       return await res.arrayBuffer();
     } catch (e) {
-      throw new Error(e && e.name === 'AbortError' ? '連接超時' : e && e.name === 'TypeError' ? '連不上服務器' : errText(e));
+      if (e && (e.denied || e.offline)) throw e;
+      throw Object.assign(new Error(OFFLINE), { offline: true, raw: errText(e) });
     } finally { clearTimeout(timer); }
   }
 
@@ -763,24 +777,26 @@
   async function accessDenied(info) {
     if (!info || !info.project || !info.code) return false;
     try { await fetchBytes(api('tool/project/' + encodeURIComponent(info.project) + '/' + encodeURIComponent(info.code)), 8000); return false; }
-    catch (e) { return /返回 404/.test(errText(e)); }
+    catch (e) { return !!(e && e.denied); }
   }
 
   /**
-   * 向雲後台獲取最新的錯詞庫，以及這個項目的標籤和術語。
-   * interactive=false 是後台更新：失敗就安靜地繼續用手上的版本。
+   * 向雲後台獲取最新的錯詞庫，以及這個項目的標籤和術語。失敗不拋錯，記在返回值裡：
+   * failed 是給 console 的原因；denied＝項目非法；broken＝取回的東西不能用（不是單純連不上）
    */
-  async function updateSources(interactive) {
-    const out = { terms: null, err: false, failed: [] };
+  async function updateSources() {
+    const out = { terms: null, err: false, failed: [], denied: false, broken: false };
+    const fail = (what, e) => {
+      out.failed.push(what + '：' + ((e && e.raw) || errText(e)));
+      if (e && e.denied) out.denied = true; else if (!(e && e.offline)) out.broken = true;
+    };
     if (!S.proj) return out;
     const proj = S.proj, who = remote();
     const json = async (url) => JSON.parse(new TextDecoder('utf-8').decode(await fetchBytes(url)));
     try {
       // 錯詞庫和術語一樣要項目和密鑰才取得到（不對外公開）
-      if (!who) throw new Error('這份稿件沒有項目和密鑰');
-      let dict;
-      try { dict = await json(api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code) + '/errdict')); }
-      catch (e) { throw new Error(/返回 404/.test(errText(e)) ? '項目或密鑰不對，請確認派發表格的 info 頁簽' : errText(e)); }
+      if (!who) throw Object.assign(new Error('這份稿件沒有項目和密鑰'), { denied: true });
+      const dict = await json(api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code) + '/errdict'));
       if (S.proj === proj) {
         // 內容沒變就只記下檢查時間，不重查全部行（否則正在打字的行可能被篩選掉、焦點跑掉）
         // 手上有內容、取回來的卻是空的：多半是雲後台出了故障，不能拿空的蓋掉好的（標記會全部消失）
@@ -789,12 +805,10 @@
         if (S.errDict && JSON.stringify(dict) === JSON.stringify(S.errDict)) S.errMeta.time = Date.now();
         else { await setErrDict(dict, '雲後台'); out.err = true; }
       }
-    } catch (e) { out.failed.push('錯詞庫：' + errText(e)); }
+    } catch (e) { fail('錯詞庫', e); }
     if (who) {
       try {
-        let data;
-        try { data = await json(api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code))); }
-        catch (e) { throw new Error(/返回 404/.test(errText(e)) ? '項目或密鑰不對，請確認派發表格的 info 頁簽' : errText(e)); }
+        const data = await json(api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code)));
         const list = BC.dicts.termsFromJson(data.terms);
         const tags = Array.isArray(data.tags) ? data.tags.map(String) : [];
         if (S.proj === proj && S.terms && (S.terms.list || []).length && !list.length) throw new Error('取回的術語表是空的，沒有採用');
@@ -803,20 +817,23 @@
           if (same) S.terms.time = Date.now();
           else out.terms = await setTerms(list, { name: '雲後台', tags });
         }
-      } catch (e) { out.failed.push('術語：' + errText(e)); }
+      } catch (e) { fail('術語', e); }
       if (S.proj === proj) {
         // 先把還沒提交的改動送出去，再核對統一表：統一表不管這次有沒有變都核對一遍
         S.mine = (await store.get('kv', mineKeyOf(proj))) || [];   // 別的標籤頁可能剛改過
         await pushMine();
         const adopted = S.proj === proj ? await dropAdopted() : 0;
-        if (adopted) { refreshChecks(); toast('有 ' + adopted + ' 條本地術語已經被統一術語表收錄，本地的已自動移除'); }
+        if (adopted) { refreshChecks(); toast('有 ' + adopted + ' 條本地術語已收進術語表，已自動移除'); }
       }
     }
     S.lastPull = Date.now();
-    if (interactive && out.failed.length) throw new Error('沒能更新（' + out.failed.join('；') + '），繼續使用現有版本');
-    if (out.failed.length) console.error('詞庫更新失敗', out.failed);
+    if (out.failed.length) console.error('詞庫更新失敗', out.failed.join('；'));
+    // 項目非法的狀態：後台明確不認時記下，全部取到了才撤銷（之後只是連不上的話，維持原狀）
+    if (S.proj === proj && (out.denied || !out.failed.length)) S.denied = out.denied;
     return out;
   }
+  /** 詞庫沒更新成功時給使用者看的那句話 */
+  const updateFailText = (r) => (r.denied ? DENIED : r.broken ? '詞庫沒能更新，請聯絡負責人。' : '⚠ 詞庫沒能更新，請稍後再試。');
 
   const termToast = (r) => '術語已更新：' + r.count + ' 條' + (r.changed ? '，其中 ' + r.changed + ' 條有變動' : '') + (r.affected ? '，影響已翻譯的 ' + r.affected + ' 行（可用篩選「術語有變動」查看）' : '');
 
@@ -825,16 +842,20 @@
    * onOpen=true：加載稿件時的那一次，失敗要提示使用者、可以手動重試。
    * 其餘是定期更新：失敗就安靜地等下一個間隔，繼續用手上的版本。
    */
+  const DENIED_RETRY_MS = 10 * 60 * 1000;
   async function autoUpdate(onOpen) {
     if (!S.proj) return;
-    if (onOpen !== true && S.lastPull && Date.now() - S.lastPull < UPDATE_MS) return;
+    // 後台說不認這個項目時，隔得短一些再問：萬一只是後台偶然出了一次錯，正常的項目不能在「項目非法」上卡四個小時。
+    // 界面上仍然不給重試（那是負責人定的），只是工具自己在後面多問幾次；真的不認就一直是這句
+    const gap = S.denied ? DENIED_RETRY_MS : UPDATE_MS;
+    if (onOpen !== true && S.lastPull && Date.now() - S.lastPull < gap) return;
     const proj = S.proj;
     S.quiet = true;    // 後台更新：詞庫變了只重新標色，不重新套用篩選，免得正在打字的行被篩掉
     let r;
-    try { r = await updateSources(false); } catch (e) { r = { failed: [errText(e)] }; } finally { S.quiet = false; }
+    try { r = await updateSources(); } catch (e) { console.error('詞庫更新失敗', e); r = { failed: [errText(e)], broken: true }; } finally { S.quiet = false; }
     if (S.proj !== proj) return;
-    if (!r.failed.length) S.pullError = '';
-    else if (onOpen === true) S.pullError = r.failed.join('；');
+    if (!r.failed.length) S.pullError = false;
+    else if (onOpen === true) S.pullError = true;
     if (r.terms && r.terms.changed) toast(termToast(r.terms));
     updateBar();
     checkRelease().catch((e) => console.error('檢查工具版本時出錯', e));   // 順便看工具本身有沒有新版，出錯不影響這裡
@@ -842,8 +863,10 @@
 
   /** 「更新詞庫」按鈕 */
   async function updateNow() {
-    const r = await updateSources(true);   // 失敗時拋錯並保留提示
-    S.pullError = '';
+    const r = await updateSources();
+    // 失敗時拋錯並保留底部的提示
+    if (r.failed.length) { updateBar(); throw new Error(updateFailText(r)); }
+    S.pullError = false;
     toast(r.terms ? termToast(r.terms) : r.err ? '錯詞庫已更新' : '已是最新，內容沒有變化');
     updateBar();
   }
@@ -859,8 +882,8 @@
     await saveProject();
     refreshChecks();
     S.lastPull = 0;
-    const r = await updateSources(false);
-    if (r.failed.length) throw new Error('設置已更新，但沒能獲取詞庫（' + r.failed.join('；') + '）');
+    const r = await updateSources();
+    if (r.failed.length) throw new Error(updateFailText(r));
     return r.terms;
   }
 
@@ -907,7 +930,7 @@
     BC.panel.setState(S);
     BC.grid.mount(S);
     BC.panel.render(null);
-    reloadTm().catch((e) => toast('記憶庫加載失敗：' + errText(e), 'error'));
+    reloadTm().catch((e) => { console.error('記憶庫加載失敗', e); if (BC.config.features.memory) toast('出錯了，請聯絡負責人。', 'error'); });
     syncFilterOptions();
     applyFilter();
     updateBar();
@@ -935,7 +958,7 @@
         // 進度文件沒寫成（被 Excel 開著、被別處改過等）：切走之後不會再重試，最後的修改只會留在這台電腦的瀏覽器裡
         const d = S.disk;
         if (S.proj && S.proj.id !== id && d.handle && d.granted && (d.error || !d.ready || d.rev !== (S.proj.rev || 0)) &&
-          !confirm('「' + S.proj.name + '」最後的修改還沒有寫進進度文件' + (d.error ? '（' + d.error + '）' : '') + '。\n現在切換的話，這些修改只留在這台電腦的瀏覽器裡，下次在這裡打開這份稿件時才會補寫進文件。\n\n仍然要切換嗎？')) throw new Error('已取消切換');
+          !confirm('「' + S.proj.name + '」最後的修改還沒有寫進進度文件。\n現在切換的話，這些修改只留在這台電腦裡的備份中，下次在這裡打開這份稿件時才會補寫進文件。\n\n仍然要切換嗎？')) throw new Error('已取消切換');
       } catch (e) { if (heldLock) heldLock(); throw e; }   // 還沒接手就失敗：把帶進來的鎖放掉，否則這份稿件之後打不開
       const same = S.proj && S.proj.id === id;
       const release = same ? null : heldLock || (await lockProject(id));
@@ -963,7 +986,8 @@
       S.errDict = errRec ? errRec.dict : null;
       S.errMeta = errRec ? { src: errRec.src, time: errRec.time } : { src: '', time: 0 };
       S.lastPull = 0;
-      S.pullError = '';
+      S.pullError = false;
+      S.denied = false;
       S.disk = newDisk(handle, granted);
       document.body.classList.add('has-proj');
       document.getElementById('proj-name').textContent = proj.name;
@@ -1222,12 +1246,13 @@
     for (const g of document.querySelectorAll('#filter optgroup')) g.hidden = [...g.children].every((o) => o.hidden);
     const t = S.terms;
     const foot = document.getElementById('dict-info');
-    const have = '術語：' + (t ? t.list.length + ' 條（' + fmtTime(t.time) + ' 獲取）' : '未獲取') +
-      '　錯詞庫：' + (S.errDict ? (S.errDict.version || '') + '（' + fmtTime(S.errMeta.time) + ' 獲取）' : '未獲取');
-    // 加載稿件時沒能獲取到最新詞庫：提示並可點擊重試；手上有舊版的話仍然照常使用
-    const tool = toolVersion() ? '　工具版本：' + toolVersion() + '（' + BC.config.built + '）' : '';
-    foot.textContent = S.pullError ? '⚠ 加載稿件時沒能獲取最新的詞庫（' + S.pullError + '），點此重試。目前使用：' + have + tool : have + tool;
-    foot.classList.toggle('retry', !!S.pullError);
+    // 項目非法：只說這一句，不能點，也沒有懸浮說明。只是沒更新成功：可以點擊重試，手上有舊版的詞庫照常使用
+    const ver = toolVersion();
+    const have = '術語 ' + (t ? t.list.length + ' 條' : '未獲取') + '　錯詞庫 ' + (S.errDict ? S.errDict.version || '' : '未獲取') + (ver ? '　工具版本 ' + ver : '');
+    const when = [t ? '術語：' + fmtTime(t.time) + ' 獲取' : '', S.errDict ? '錯詞庫：' + fmtTime(S.errMeta.time) + ' 獲取' : '', ver ? '打包 ' + BC.config.built : ''].filter(Boolean).join('　');
+    foot.textContent = S.denied ? '⚠ ' + DENIED : S.pullError ? '⚠ 詞庫沒能更新，點此重試。' : have;
+    foot.title = S.denied || S.pullError ? '' : when;
+    foot.classList.toggle('retry', !S.denied && !!S.pullError);
   }
 
   // ---------- 工具本身的新版本 ----------
@@ -1247,7 +1272,7 @@
     try {
       let info;
       try { info = JSON.parse(new TextDecoder('utf-8').decode(await fetchBytes(url, 8000))); }
-      catch (e) { console.warn('沒能查到工具的最新版本', errText(e)); return; }
+      catch (e) { console.warn('沒能查到工具的最新版本', e.raw || errText(e)); return; }
       if (!info || typeof info !== 'object') return;
       // 後台返回的內容不能輕信：只認字符串，別的類型一律當作沒有
       const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -1340,32 +1365,35 @@
   /** 取得發佈的那一版，並確認它能用：確實是這個工具、完整、就是提示的那一版、比現在的新 */
   async function fetchRelease(version) {
     const url = releaseUrl('download');
-    if (!url) throw new Error('這份稿件沒有項目和密鑰，無法下載');
+    if (!url) throw new Error(DENIED);
+    // 不管哪一步不行，使用者看到的都是同一句；原因寫進 console
+    const give = (why) => { console.error(why); return new Error('沒能下載新版，請稍後再試，或聯絡負責人。'); };
     let bytes;
     try { bytes = await fetchBytes(url, 60000); }
-    catch (e) { throw new Error('沒能下載新版（' + (/返回 404/.test(errText(e)) ? '雲後台上找不到這一版' : errText(e)) + '）。請稍後再試，或向負責人索取新版文件。'); }
+    catch (e) { throw give('沒能下載新版：' + (e && e.denied ? '雲後台上找不到這一版（404）' : (e && e.raw) || errText(e))); }
     const info = toolInfo(bytes);
-    if (!info) throw new Error('下載到的不是工具文件，沒有保存。請稍後再試，或向負責人索取新版文件。');
-    if (!/<\/html>\s*$/.test(new TextDecoder('utf-8').decode(bytes.slice(-64)))) throw new Error('下載到的工具文件不完整，沒有保存。請稍後再試。');
-    if ((version && info.version !== version) || (toolVersion() && !verLess(toolVersion(), info.version))) throw new Error('下載到的是 ' + info.version + '，不是要更新的那一版，沒有保存。請稍後再試，或向負責人索取新版文件。');
+    if (!info) throw give('下載到的不是工具文件，沒有保存');
+    if (!/<\/html>\s*$/.test(new TextDecoder('utf-8').decode(bytes.slice(-64)))) throw give('下載到的工具文件不完整，沒有保存');
+    if ((version && info.version !== version) || (toolVersion() && !verLess(toolVersion(), info.version))) throw give('下載到的是 ' + info.version + '，不是要更新的那一版，沒有保存');
     return { bytes, version: info.version };
   }
   /** 寫好了：記下要更新到哪一版（重新載入後核對），然後提示重新載入 */
   function updatedDialog(handle, version) {
     try { sessionStorage.setItem(UPDATED_KEY, version); } catch (e) { /* 記不下來只是少一次核對 */ }
     const same = !ownName() ? false : handle.name === ownName();
-    const body = h('div', { class: 'form', id: 'tool-updated' }, h('div', null, same ? '點「重新載入」就是新版。' : '新版已寫進「' + handle.name + '」，請關掉這個頁面，改用它。'));
+    const body = h('div', { class: 'form', id: 'tool-updated' }, h('div', null, same ? '點「重新加載」就是新版。' : '新版已寫進「' + handle.name + '」，請關掉這個頁面，改用它。'));
     const reload = async (close) => {
       // 重新載入會丟掉還沒存好的東西：先存，確實存好了才載入
       try { await saveNow(); } catch (e) { console.error(e); }
-      if (S.proj && (pendingSave() || backupFailed || S.disk.error)) {
-        body.append(h('div', { class: 'forced-warn', id: 'tool-unsaved' }, '還有修改沒能保存' + (S.disk.error ? '（' + S.disk.error + '）' : '') + '，先不重新載入。請關掉這個窗口，等上方顯示「已保存」後按 F5。'));
+      // 進度文件已經允許寫入、卻還沒核對好（比如保存途中發現它被別的程序改過）：這時也不能載入，和強制更新窗口的判定一致
+      if (S.proj && (pendingSave() || backupFailed || S.disk.error || (S.disk.granted && !S.disk.ready))) {
+        body.append(h('div', { class: 'forced-warn', id: 'tool-unsaved' }, '還有修改沒保存，先不要重新加載。請點右上角的 ×（不要關瀏覽器），等上方顯示「已保存」後按 F5。'));
         return;
       }
       close();
       location.reload();
     };
-    BC.ui.dialog('已更新到 ' + version, body, same ? [{ text: '重新載入', primary: true, onclick: reload }] : [{ text: '知道了', primary: true, onclick: (close) => close() }]);
+    BC.ui.dialog('已更新到 ' + version, body, same ? [{ text: '重新加載', primary: true, onclick: reload }] : [{ text: '知道了', primary: true, onclick: (close) => close() }]);
   }
   /**
    * 重新載入之後核對：剛才說更新到某一版，現在這個頁面還是舊的，說明新版寫進的不是正在用的這個文件
@@ -1393,7 +1421,7 @@
         busy(true);
         const got = await fetchRelease(version);
         download(got.bytes, '霸霸組譯稿台_' + got.version + '.html', 'text/html');
-        toast('新版已交給瀏覽器保存（下載文件夾，或你在保存窗口裡選的位置）。存好後請關掉這個頁面，改用新的文件；存檔文件夾不變，進度會接著用。');
+        toast('新版存好後，請關掉這個頁面，改用新文件。');
         return;
       }
       // 以前選過：趁點擊還新鮮，先把寫入許可要到手，再去下載
@@ -1434,9 +1462,9 @@
       if (!info) { say('「' + handle.name + '」不是譯稿台的工具文件，沒有改動它。請重新選。'); return; }
       let allowed = false;
       try { allowed = (await handle.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { allowed = false; }
-      if (!allowed) { say('沒有拿到寫入「' + handle.name + '」的許可，沒有改動它。請再點一次，並在瀏覽器詢問時點允許。'); return; }
+      if (!allowed) { say('沒有寫入許可。請再點一次，並點「允許」。'); return; }
       try { await writeTool(handle, got.bytes); }
-      catch (e) { say('沒能寫進「' + handle.name + '」（' + errText(e) + '），原來的文件沒有變。請關掉正佔用它的程序後再試。'); return; }
+      catch (e) { console.error('寫不進工具文件', e); say('沒能寫進「' + handle.name + '」，原來的文件沒有變。請關掉正在使用它的程序後再試。'); return; }
       try { await store.put('kv', handle, TOOL_FILE); } catch (e) { console.warn('沒能記住工具文件的位置', errText(e)); }
       close();
       updatedDialog(handle, got.version);
@@ -1471,13 +1499,16 @@
       body.append(h('div', null, '當前版本過舊，必須更新才能繼續使用。'),
         state === 'saving' ? h('div', { class: 'muted' }, '※正在保存現有進度…')
           : state === 'ok' ? h('div', { class: 'muted', id: 'forced-saved' }, '※現有進度已保存，更新後使用同一存檔文件夾即可繼續。')
-            : h('div', { class: 'forced-warn', id: 'forced-unsaved' }, '※還有修改沒能保存' + (S.disk.error ? '（' + S.disk.error + '）' : '') + '。請先不要關閉這個頁面：排除原因（例如關掉正開著進度文件的 Excel）後點「重試保存」。'));
+            : h('div', { class: 'forced-warn', id: 'forced-unsaved' }, '※還有修改沒保存。請先不要關閉頁面：關掉正開著進度文件的 Excel，再點「重試保存」。還不行請聯絡負責人。'));
       retry.hidden = state !== 'bad';
     };
     const save = async () => {
       paint('saving');
+      // 進度文件還沒核對好（比如上一次保存時發現它被別的程序改過）：光再存一次沒有用，要先重新核對
+      if (S.disk.granted && !S.disk.ready) { try { await syncDisk(); } catch (e) { console.error('強制更新前核對進度文件失敗', e); } }
       try { await saveNow(); } catch (e) { console.error('強制更新前保存失敗', e); }
-      paint(!pendingSave() && !backupFailed && !S.disk.error ? 'ok' : 'bad');
+      // ready=false：保存途中發現進度文件被別的程序改過，停下來沒寫。這時不能說「已保存」
+      paint(!pendingSave() && !backupFailed && !S.disk.error && S.disk.ready ? 'ok' : 'bad');
     };
     retry.addEventListener('click', guard(save));
     // 先讓正在編輯的格子失去焦點，它的內容才會收進稿件；再擋住界面、保存
@@ -1531,18 +1562,18 @@
     // 打開原表格並核對是不是導入時的那一份；不是就拋錯
     const check = async (bytes) => {
       const book = await X.open(bytes);
-      if (!book.sheets[proj.sheetIdx]) throw new Error('原文件裡找不到工作表「' + proj.sheetName + '」，已取消導出');
+      if (!book.sheets[proj.sheetIdx]) throw new Error('導入時的表格裡找不到工作表「' + proj.sheetName + '」，已取消導出');
       // 稿件每一行的原文都要和原文件同一行相同，避免寫進別的文件或錯位
       const cells = new Map((await X.readSheet(book, proj.sheetIdx)).map((r) => [r.r, r.c]));
       const bad = rows.filter((r) => ((cells.get(r.r) || [])[cols.ja] || '') !== r.ja).length;
-      if (bad) throw new Error('原文件有 ' + bad + ' 行的原文和稿件不同，看起來不是同一份文件，已取消導出');
+      if (bad) throw new Error('表格裡有 ' + bad + ' 行的原文和稿件不同，看起來不是導入時的表格，已取消導出');
       // 列的位置要和導入時一樣（按表頭名稱重新認一次）。不一樣說明選到的是改過結構的表格，寫進去會錯列
       // 表頭取法和導入時一樣：第一個有內容的行。只核對導入時認到的列（會被寫入的列）；
       // 導入時沒有的列（例如舊稿件沒有備註列）不寫也不核對，免得認列規則一改，舊稿件就導不出
       const sheetRows = [...cells.keys()].sort((x, y) => x - y);
       const now = BC.dicts.detectCols(cells.get(sheetRows[0]) || []);
       const moved = ['ja', 'zh', 'proof', 'first', 'note'].filter((k) => cols[k] != null && cols[k] >= 0 && cols[k] !== now[k]);
-      if (moved.length) throw new Error('原文件的列和導入時不一樣（' + moved.join('、') + '），已取消導出。請選擇當初導入的那個文件。');
+      if (moved.length) { console.error('列的位置和導入時不一樣：' + moved.join('、')); throw new Error('表格的列和導入時不一樣，沒有導出。請選擇導入時的表格。'); }
       return { wb: book, orig: cells };
     };
     // 原表格從哪裡來：這台電腦的瀏覽器裡 → 存檔文件夾裡的副本 → 都沒有才請使用者選
@@ -1559,7 +1590,7 @@
     if (!buf) {
       // 前面讀文件可能已經花了幾秒，瀏覽器不再把它算作「剛點過」；所以用一個按鈕讓使用者再點一下來選文件
       const f = await new Promise((resolve) => {
-        const dlg = BC.ui.dialog('找不到導入時的表格', h('div', { class: 'form' }, h('div', null, '這台電腦和存檔文件夾裡都沒有導入時那份表格的副本。請選擇當初導入的那個 Excel。')), [
+        const dlg = BC.ui.dialog('找不到導入時的表格', h('div', { class: 'form' }, h('div', null, '這台電腦和存檔文件夾裡都沒有導入時的表格的副本。請選擇導入時的表格。')), [
           { text: '選擇 Excel', primary: true, onclick: async (close) => { const picked = await BC.ui.pickFile('.xlsx'); resolve(picked); close(); } }]);
         dlg.el.addEventListener('close', () => resolve(null));
       });
@@ -1634,10 +1665,10 @@
     const lines = [];
     if (res.name) {
       // 文件是交給瀏覽器去保存的，之後存到了哪、存成了沒有，工具並不知道：只說「已生成」，不替瀏覽器說它在下載文件夾
-      lines.push(h('div', null, '已生成「' + res.name + '」，寫回 ' + res.written + ' 格。原文件沒有改動。'));
+      lines.push(h('div', null, '已生成「' + res.name + '」，寫回 ' + res.written + ' 格。導入時的表格沒有改動。'));
       lines.push(h('div', { class: 'muted' }, '瀏覽器會把它存到下載文件夾，或者彈出窗口讓你選位置。保存好之後，請把它交給負責人。'));
     } else {
-      lines.push(h('div', null, res.skipped.length ? '沒有寫出任何格子，也沒有生成文件。' : '內容和原文件相同，沒有需要寫回的格子，沒有生成文件。'));
+      lines.push(h('div', null, res.skipped.length ? '沒有寫出任何格子，也沒有生成文件。' : '內容和導入時的表格相同，沒有需要寫回的格子，沒有生成文件。'));
     }
     if (res.skipped.length) lines.push(h('div', { class: 'export-warn' }, h('b', null, '有 ' + res.skipped.length + ' 行沒有覆蓋：'), '表格裡這些行已經被改成別的內容（可能是別人更新過），請人工核對。', h('div', null, '行號：' + rowsText(res.skipped))));
     if (res.formulas && res.formulas.length) lines.push(h('div', { class: 'export-warn' }, h('b', null, '有 ' + res.formulas.length + ' 格是公式，沒有寫：'), h('div', null, res.formulas.slice(0, SHOW).join('、') + (res.formulas.length > SHOW ? ' 等' : ''))));
@@ -1679,7 +1710,7 @@
     el('btn-workdir').hidden = !st.supported || st.granted;
     el('btn-workdir-text').textContent = st.has ? '繼續使用存檔文件夾「' + st.name + '」' : '選擇存檔文件夾';
     el('wd-hint').hidden = st.has;
-    if (!st.supported) el('wd-hint').textContent = '這個瀏覽器不能把稿件存成文件，請改用 Chrome 或 Edge 打開本工具。';
+    if (!st.supported) el('wd-hint').textContent = '這個瀏覽器不能用，請改用 Chrome 或 Edge 打開。';
     el('wd-line').hidden = !st.has;
     el('wd-name').textContent = st.granted ? '存檔文件夾：' + st.name : '';
     el('btn-import2').hidden = !ok;
@@ -1690,7 +1721,7 @@
     let items = [], old = [];
     el('wd-old').hidden = true;
     try { const all = await listDrafts(); items = all.inDir.filter((it) => it.who); old = all.old; }
-    catch (e) { toast('讀取存檔文件夾失敗：' + errText(e), 'error'); return; }
+    catch (e) { console.error('讀取存檔文件夾失敗', e); toast('讀不到存檔文件夾，請改用別的文件夾。', 'error', true); return; }
     if (!wd.ready() || run !== welcomeRun) return;
     // 舊版導入、進度還沒存進存檔文件夾的稿件：給一個入口，免得以為不見了
     el('wd-old-text').textContent = old.length ? '另有 ' + old.length + ' 份以前導入的稿件，還沒存進存檔文件夾' : '';
@@ -1738,7 +1769,8 @@
     BC.panel.init(S);
     BC.find.init(S, { countInZh, replaceInZh });
     try { await store.open(); } catch (e) {
-      toast('瀏覽器的本機保存無法使用：' + errText(e) + '。請不要在這個窗口翻譯。', 'error');
+      console.error('瀏覽器的本機保存無法使用', e);
+      toast(e && e.blocked ? e.message : '⚠ 這個瀏覽器現在不能保存，請不要在這裡翻譯，並聯絡負責人。', 'error', true);
       return;
     }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -1774,7 +1806,7 @@
     on('btn-weekly', async () => { const done = BC.ui.busy('正在導出週報…'); try { await exportWeekly(); } finally { done(); } });
     on('btn-help', () => D.help());
     on('saved', attachOrGrant);
-    on('dict-info', async () => { if (S.proj && S.pullError) { await updateNow(); updateBar(); } });
+    on('dict-info', async () => { if (S.proj && S.pullError && !S.denied) { await updateNow(); updateBar(); } });
     // 外觀：三套可切換，記在這台電腦上
     const THEMES = ['b', 'a', 'c'];
     const setTheme = (t) => { document.body.dataset.theme = THEMES.includes(t) ? t : 'b'; try { localStorage.setItem('babacat-theme', document.body.dataset.theme); } catch (e) { /* 不能保存也不影響使用 */ } };
@@ -1839,7 +1871,7 @@
   BC.app = {
     S, boot, openProject, openFromFile, openFromHandle, moveIntoWorkDir, listDrafts, ensureWorkDir, afterWorkDir, changeWorkDir, paintWelcome, lockProject, saveNow, saveAllRows, saveProject, reloadTm, refreshChecks, applyFilter, updateBar,
     updateNow, updateFromWorkbook, remote, jumpTo, STAGE_NAME, checkRelease, exportWeekly, contentHash, syncDisk, downloadRelease, checkUpdated,
-    exportXlsx, exportTmx, accessDenied, stageBadge, restoreSnapshot, snapshot, countInZh, replaceInZh, mineAdd, mineUpdate, mineRemove,
+    exportXlsx, exportTmx, accessDenied, DENIED, stageBadge, restoreSnapshot, snapshot, countInZh, replaceInZh, mineAdd, mineUpdate, mineRemove,
   };
   document.addEventListener('DOMContentLoaded', guard(boot));
 })(globalThis.BC = globalThis.BC || {});

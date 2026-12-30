@@ -26,6 +26,9 @@
 
   const SIG_EOCD = 0x06054b50, SIG_CEN = 0x02014b50, SIG_LOC = 0x04034b50;
 
+  /** 表格打不開：使用者只看到一句，具體原因寫進 console */
+  const broken = (why) => { console.warn(why); return new Error('這個文件打不開，請確認是完好的 .xlsx 文件。'); };
+
   /** 解析 ZIP 目錄。返回 { entries, get(name), raw(name) } */
   function read(input) {
     const buf = input instanceof Uint8Array ? input : new Uint8Array(input);
@@ -34,15 +37,15 @@
     for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
       if (dv.getUint32(i, true) === SIG_EOCD) { eocd = i; break; }
     }
-    if (eocd < 0) throw new Error('不是有效的 ZIP / xlsx 文件');
+    if (eocd < 0) throw broken('不是有效的 ZIP / xlsx 文件');
     const count = dv.getUint16(eocd + 10, true);
     let p = dv.getUint32(eocd + 16, true);
-    if (count === 0xffff || p === 0xffffffff) throw new Error('不支持 ZIP64 格式的文件');
+    if (count === 0xffff || p === 0xffffffff) throw broken('不支持 ZIP64 格式的文件');
     const dec = new TextDecoder('utf-8');
     const entries = [];
     const byName = new Map();
     for (let n = 0; n < count; n++) {
-      if (dv.getUint32(p, true) !== SIG_CEN) throw new Error('ZIP 目錄損壞');
+      if (dv.getUint32(p, true) !== SIG_CEN) throw broken('ZIP 目錄損壞');
       const nameLen = dv.getUint16(p + 28, true);
       const e = {
         flags: dv.getUint16(p + 8, true),
@@ -55,8 +58,8 @@
         local: dv.getUint32(p + 42, true),
         name: dec.decode(buf.subarray(p + 46, p + 46 + nameLen)),
       };
-      if (e.flags & 1) throw new Error('不支持加密的文件');
-      if (e.method !== 0 && e.method !== 8) throw new Error('不支持的壓縮方式：' + e.method);
+      if (e.flags & 1) throw new Error('這個文件加了密碼，請聯絡負責人。');
+      if (e.method !== 0 && e.method !== 8) throw broken('不支持的壓縮方式：' + e.method);
       entries.push(e);
       byName.set(e.name, e);
       p += 46 + nameLen + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
@@ -64,7 +67,7 @@
     function raw(name) {
       const e = byName.get(name);
       if (!e) return null;
-      if (dv.getUint32(e.local, true) !== SIG_LOC) throw new Error('ZIP 條目損壞：' + name);
+      if (dv.getUint32(e.local, true) !== SIG_LOC) throw broken('ZIP 條目損壞：' + name);
       const start = e.local + 30 + dv.getUint16(e.local + 26, true) + dv.getUint16(e.local + 28, true);
       return buf.subarray(start, start + e.csize);
     }

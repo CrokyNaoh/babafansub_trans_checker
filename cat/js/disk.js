@@ -52,27 +52,30 @@
     return rows;
   }
 
+  /** 進度文件讀不出來：使用者只看到一句，具體原因寫進 console */
+  const damaged = (why) => { console.warn(why); return new Error('進度文件壞了（可能被別的程序改過），請聯絡負責人。'); };
+
   /** CSV 文字 → 稿件。不是本工具存的文件時拋錯。 */
   function fromCsv(text) {
     const table = parseCsv(text);
     const head = table[0] || [];
     const metaCell = head.find((c) => c.slice(0, META.length) === META);
-    if (!metaCell) throw new Error('這不是本工具存的進度文件（表頭裡找不到稿件設置）');
+    if (!metaCell) throw new Error('這不是譯稿台的進度文件。');
     let meta;
-    try { meta = JSON.parse(metaCell.slice(META.length)); } catch (e) { throw new Error('進度文件的設置損壞，無法讀取'); }
-    if (!meta || !meta.project || !meta.project.id) throw new Error('進度文件的設置不完整，無法讀取');
+    try { meta = JSON.parse(metaCell.slice(META.length)); } catch (e) { throw damaged('進度文件的設置損壞，無法讀取'); }
+    if (!meta || !meta.project || !meta.project.id) throw damaged('進度文件的設置不完整，無法讀取');
     const at = {};
     for (const [name, f] of COLS) at[f] = head.indexOf(name);
     if (at.ja < 0) at.ja = head.indexOf('日' + '文');   // 舊版進度文件的表頭
     if (at.tag < 0) at.tag = head.indexOf('話者');        // 這一列以前叫「話者」
-    for (const f of ['r', 'ja', 'zh']) if (at[f] < 0) throw new Error('進度文件缺少必要的列，文件可能被改動過');
+    for (const f of ['r', 'ja', 'zh']) if (at[f] < 0) throw damaged('進度文件缺少必要的列');
     const rows = [];
     for (const line of table.slice(1)) {
       if (line.every((v) => v === '')) continue;   // Excel 保存時可能在結尾補上整列空白
       const rec = {};
       for (const [, f] of COLS) rec[f] = at[f] >= 0 && line[at[f]] != null ? line[at[f]] : '';
       rec.r = +rec.r;
-      if (!Number.isInteger(rec.r) || rec.r < 1) throw new Error('進度文件第 ' + (rows.length + 2) + ' 行的行號不正確，文件可能被改動過');
+      if (!Number.isInteger(rec.r) || rec.r < 1) throw damaged('進度文件第 ' + (rows.length + 2) + ' 行的行號不正確');
       for (const f of TEXT) rec[f] = rec[f].replace(/\r\n?/g, '\n');
       rec.lock = rec.lock !== '';
       rec.seen = rec.seen !== '';
@@ -123,7 +126,7 @@
     const bytes = await (await handle.getFile()).arrayBuffer();
     let text;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-    catch (e) { throw new Error('進度文件不是 UTF-8 編碼，可能被別的程序另存成其他格式'); }
+    catch (e) { throw damaged('進度文件不是 UTF-8 編碼'); }
     return text.trim() ? fromCsv(text) : null;
   }
 

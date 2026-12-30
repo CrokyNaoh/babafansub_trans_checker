@@ -178,7 +178,6 @@
     const at = wb.sheets.findIndex((s) => s.name.trim().toLowerCase() === 'info');
     const info = parseInfo(at >= 0 ? await X.readSheet(wb, at) : []);
     const warnings = [];
-    if (at >= 0 && !info.invalid && !(info.project && info.code)) warnings.push('info 頁簽裡的「項目」和「密鑰」是空的，所以不會有術語提示。');
     const sheets = [], ignored = [];
     for (let idx = 0; idx < wb.sheets.length; idx++) {
       if (idx === at) continue;

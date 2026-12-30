@@ -19,8 +19,8 @@
         db.createObjectStore('snaps', { keyPath: 'id', autoIncrement: true }).createIndex('pid', 'pid');
       };
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(new Error('無法打開本機保存：' + (req.error && req.error.message)));
-      req.onblocked = () => reject(new Error('本機保存被其他標籤頁佔用，請關閉其他開著本工具的標籤頁'));
+      req.onerror = () => { console.error('無法打開本機保存', req.error); reject(new Error('無法打開本機保存')); };
+      req.onblocked = () => reject(Object.assign(new Error('請關掉其他開著譯稿台的頁面，再刷新。'), { blocked: true }));
     });
     return dbp;
   }
@@ -34,8 +34,8 @@
       const t = db.transaction(stores, mode);
       let result;
       t.oncomplete = () => resolve(result);
-      t.onerror = () => reject(t.error || new Error('本機保存寫入失敗'));
-      t.onabort = () => reject(t.error || new Error('本機保存寫入被中止（可能是磁盤空間不足）'));
+      t.onerror = () => reject(t.error || new Error('沒能保存，請聯絡負責人。'));
+      t.onabort = () => reject(t.error || new Error('磁盤空間不足，請聯絡負責人。'));
       let ran;
       try { ran = fn(...[].concat(stores).map((s) => t.objectStore(s))); } catch (e) { ran = Promise.reject(e); }
       if (commitNow && t.commit && !(ran && typeof ran.then === 'function')) { try { t.commit(); } catch (_) { /* 已結束或已出錯，交給下面的事件處理 */ } }

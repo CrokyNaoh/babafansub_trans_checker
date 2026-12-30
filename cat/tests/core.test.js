@@ -20,7 +20,7 @@ test('zip: 寫出後能讀回，原樣搬運的條目內容不變', async () => 
 });
 
 test('zip: 不是 zip 時給出明確錯誤', () => {
-  assert.throws(() => zip.read(enc.encode('not a zip file at all, just text')), /不是有效/);
+  assert.throws(() => zip.read(enc.encode('not a zip file at all, just text')), /打不開/);
 });
 
 test('xlsx: build → 讀回，換行、全角空格、特殊字符都保留', async () => {
@@ -237,9 +237,12 @@ test('disk: 稿件 CSV 存取後內容完全一致（換行、引號、逗號、
 });
 
 test('disk: 不是本工具的 CSV 或被改壞時給出明確錯誤', () => {
-  assert.throws(() => disk.fromCsv('a,b\r\n1,2\r\n'), /不是本工具/);
+  assert.throws(() => disk.fromCsv('a,b\r\n1,2\r\n'), /不是譯稿台的進度文件/);
   const csv = disk.toCsv({ rev: 1, savedAt: 1, project: { id: 'x' }, rows: [{ r: 2, ja: 'あ', zh: '啊' }] });
-  assert.throws(() => disk.fromCsv(csv.replace('"2"', '"abc"')), /行號不正確/);
+  const warned = [], warn = console.warn;
+  console.warn = (x) => warned.push(String(x));
+  try { assert.throws(() => disk.fromCsv(csv.replace('"2"', '"abc"')), /進度文件壞了/); } finally { console.warn = warn; }
+  assert.match(warned.join(), /行號不正確/);
   assert.deepEqual(disk.parseCsv('a,"b ""q""",c\n"x\ny",,\n'), [['a', 'b "q"', 'c'], ['x\ny', '', '']]);
 });
 
@@ -296,7 +299,7 @@ test('dicts: info 頁簽的固定格式；表格裡只認 info 和格式標準�
   assert.deepEqual(cfg.ignored, ['errDict', '雜項']);
   const noKey = await dicts.loadWorkbookConfig(await xlsx.open(await xlsx.addSheets(base, [{ name: 'info', rows: [['項目', ''], ['密鑰', ''], ['單行字數上限', ''], ['單格字數上限', ''], ['行數一致', '']] }])));
   assert.equal(noKey.info.invalid, '');
-  assert.equal(noKey.warnings.length, 1);
+  assert.deepEqual(noKey.warnings, []);
 });
 
 test('xlsx: patchCols 一次寫回多列，其他格不變', async () => {
@@ -387,7 +390,7 @@ test('myterms: 登記、改、刪；和統一表核對；提交狀態', () => {
   assert.deepEqual(r.list.map((t) => t.ja), ['兵法書', '句会']);
   assert.deepEqual([...r.conflicts.values()], [['兵書', '兵法']]);
   const terms = M.asTerms(r.list, r.conflicts);
-  assert.match(terms[0].note, /和統一表不同/);
+  assert.match(terms[0].note, /和術語表不同/);
   assert.equal(terms[1].note, '');   // 沒有衝突的本地術語不帶文字說明，只靠小三角標記
   // 其他可接受的譯法裡有同樣的譯名，也算已收
   assert.equal(M.reconcile(M.add([], { ja: '兵法書', zh: '兵法' }), [{ ja: '兵法書', zh: '兵書', alt: ['兵法'] }]).dropped, 1);

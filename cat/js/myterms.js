@@ -70,7 +70,7 @@
 
   /** 給術語檢查用的格式：接在統一術語後面一起編譯 */
   function asTerms(list, conflicts) {
-    return alive(list).map((t) => ({ ja: t.ja, zh: t.zh, alt: [], mine: true, note: conflicts && conflicts.has(t.id) ? '「' + t.zh + '」是本地術語，和統一表不同' : '' }));
+    return alive(list).map((t) => ({ ja: t.ja, zh: t.zh, alt: [], mine: true, note: conflicts && conflicts.has(t.id) ? '「' + t.zh + '」是本地術語，和術語表不同' : '' }));
   }
 
   /** 要提交給雲後台的部分 */

@@ -110,8 +110,10 @@ const log = (...a) => console.log('·', ...a);
   const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, acceptDownloads: true });
   const page = await ctx.newPage();
   const errors = [];
+  const consoleLines = [];   // 不給使用者看的具體原因寫在 console 裡：用來分辨是哪一種情況
+  page.on('console', (m) => consoleLines.push(m.text()));
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/請先點擊自己負責的顏色|請先選擇現在的階段|已經在另一個標籤頁打開|模擬文件被佔用|已經有內容了|已經導入過了|不在現在的存檔文件夾裡|沒能更新|503|404|Failed to load resource|格式不合法|下載到的不是工具文件|沒能下載新版|不是要更新的那一版|不完整|詞庫更新失敗|項目或密鑰不對|沒有填/.test(m.text())) errors.push('console: ' + m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/請先點擊自己負責的顏色|請先選擇現在的階段|已經在另一個標籤頁打開|模擬文件被佔用|已經有內容了|已經導入過了|不在現在的存檔文件夾裡|沒能更新|503|404|Failed to load resource|格式不合法|下載到的不是工具文件|沒能下載新版|不是要更新的那一版|不完整|詞庫更新失敗|項目非法|雲後台不認這份表格的項目或密鑰|沒有填/.test(m.text())) errors.push('console: ' + m.text()); });
   // 先確認以 file:// 直接打開時頁面能正常啟動（使用者實際的打開方式）
   await page.goto(file_url);
   await page.waitForSelector('#btn-workdir');
@@ -216,8 +218,9 @@ const log = (...a) => console.log('·', ...a);
   log(await page.textContent('#progress'));
 
   // 術語和錯詞庫：打開後自動從指定地址獲取，不需要任何操作
-  await page.waitForFunction(() => /術語：\d+ 條/.test(document.getElementById('dict-info').textContent) && /錯詞庫：\d/.test(document.getElementById('dict-info').textContent), null, { timeout: 20000 });
+  await page.waitForFunction(() => /術語 \d+ 條/.test(document.getElementById('dict-info').textContent) && /錯詞庫 \d/.test(document.getElementById('dict-info').textContent), null, { timeout: 20000 });
   log(await page.textContent('#dict-info'));
+  assert.match(await page.getAttribute('#dict-info', 'title'), /術語：.+ 獲取　錯詞庫：.+ 獲取/, '獲取時間放在懸浮提示裡');
   await page.click('#btn-dicts');
   log('詞庫對話框', (await page.textContent('dialog .dlg-body')).replace(/\s+/g, ' ').slice(0, 200));
   assert.equal(await page.locator('dialog input, dialog select').count(), 0, '詞庫對話框不能有可填的內容');
@@ -234,13 +237,48 @@ const log = (...a) => console.log('·', ...a);
   await page.waitForSelector('#grid .row .c-zh textarea', { timeout: 120000 });
   await page.waitForSelector('footer.retry', { timeout: 30000 });
   log('加載時獲取失敗', (await page.textContent('#dict-info')).slice(0, 70));
-  assert.match(await page.textContent('#dict-info'), /術語：\d+ 條/, '獲取失敗時仍要用手上已有的詞庫');
+  assert.equal(await page.textContent('#dict-info'), '⚠ 詞庫沒能更新，點此重試。');
+  assert.ok(await page.evaluate(() => BC.app.S.terms.list.length > 0 && !!BC.app.S.T && !!BC.app.S.errDict), '獲取失敗時仍要用手上已有的詞庫');
   await page.click('#dict-info');
   await page.waitForSelector('.toast.error:has-text("沒能更新")');
   served.down = false;
   await page.click('#dict-info');
   await page.waitForFunction(() => !document.getElementById('dict-info').classList.contains('retry'), null, { timeout: 30000 });
   log('手動重試後', await page.textContent('#dict-info'));
+
+  // 後台不認這個項目：只說「項目非法」，不能點、沒有懸浮說明，詞庫窗口裡也只有這一句
+  {
+    const keys = ['/tool/project/demo/k123', '/tool/project/demo/k123/errdict'], kept = keys.map((k) => served[k]);
+    const refuse = () => keys.forEach((k) => { delete served[k]; });
+    const restore = () => keys.forEach((k, i) => { served[k] = kept[i]; });
+    const DENIED = '項目非法，請聯絡負責人。';
+    const foot = () => page.evaluate(() => { const f = document.getElementById('dict-info'); return [f.textContent, f.classList.contains('retry'), f.title]; });
+    // 在詞庫窗口裡點「立即更新」時才發現：窗口關掉，提示留著
+    await page.click('#btn-dicts');
+    refuse();
+    await page.click('dialog button:has-text("立即更新")');
+    await page.waitForSelector('.toast.error.sticky:has-text("' + DENIED + '")');
+    assert.equal(await page.locator('dialog').count(), 0, '項目非法時不能還留著寫了詞庫內容的窗口');
+    assert.deepEqual(await foot(), ['⚠ ' + DENIED, false, '']);
+    await page.click('.toast.error:has-text("' + DENIED + '") .toast-x');
+    // 加載稿件時就被拒絕
+    await page.reload();
+    await page.waitForSelector('#grid .row .c-zh textarea', { timeout: 120000 });
+    await page.waitForFunction((t) => document.getElementById('dict-info').textContent === t, '⚠ ' + DENIED, { timeout: 30000 });
+    assert.deepEqual(await foot(), ['⚠ ' + DENIED, false, '']);
+    await page.click('#dict-info');
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.toast.error').count(), 0, '項目非法時底部那一行點了沒反應');
+    await page.click('#btn-dicts');
+    assert.equal(await page.textContent('dialog .dlg-body'), DENIED);
+    assert.equal(await page.locator('dialog .dlg-foot button').count(), 0);
+    await page.click('dialog .dlg-head .x');
+    restore();
+    await page.reload();
+    await page.waitForSelector('#grid .row .c-zh textarea', { timeout: 120000 });
+    await page.waitForFunction(() => /^術語 \d+ 條/.test(document.getElementById('dict-info').textContent), null, { timeout: 30000 });
+    log('項目非法', '底部狀態行和詞庫窗口只顯示一句');
+  }
 
   // 第一行：輸入含錯詞、易錯字、換行、全角空格的譯文
   const first = page.locator('#grid .row').nth(1);
@@ -422,7 +460,7 @@ const log = (...a) => console.log('·', ...a);
   // 文件裡的保存時間沒有變新，說明不是本工具改的：不能自動採用（Excel 會把 = + - @ 開頭的內容改壞），要先問，並列出差異
   await writeDiskText(csvName, good.replace('測試第二格', '在Excel裡改過'));
   await page.reload();
-  await page.waitForSelector('dialog .dlg-head:has-text("內容不同")');
+  await page.waitForSelector('dialog .dlg-head:has-text("備份不同")');
   const outsideText = await page.textContent('dialog .dlg-body');
   assert.ok(/在工具之外被改過/.test(outsideText), '應說明文件是在工具之外被改的：' + outsideText.slice(0, 80));
   assert.ok(/行號 \d+/.test(await page.textContent('dialog .diff-list')) && (await page.textContent('dialog .diff-list')).includes('在Excel裡改過') && (await page.textContent('dialog .diff-list')).includes('測試第二格'), '應列出不同的行和兩邊的內容');
@@ -436,9 +474,9 @@ const log = (...a) => console.log('·', ...a);
   const cur1 = await diskText(csvName);
   await writeDiskText(csvName, cur1.replace('在Excel裡改過', '舊副本的內容').replace('""savedAt"":' + stampOf(cur1), '""savedAt"":' + (stampOf(cur1) - 60000)));
   await page.reload();
-  await page.waitForSelector('dialog .dlg-head:has-text("內容不同")');
-  assert.ok(/比工具上次保存的版本舊/.test(await page.textContent('dialog .dlg-body')), '應說明文件比上次保存的舊');
-  await page.click('dialog button:has-text("用瀏覽器裡的內容")');
+  await page.waitForSelector('dialog .dlg-head:has-text("備份不同")');
+  assert.ok(/比上次保存的舊/.test(await page.textContent('dialog .dlg-body')), '應說明文件比上次保存的舊');
+  await page.click('dialog button:has-text("用這台電腦的備份")');
   await waitSaved(/已保存/);
   assert.equal(await zhOf(2), '在Excel裡改過', '舊副本不能蓋掉較新的內容');
   assert.ok(!(await diskText(csvName)).includes('舊副本的內容'), '選了瀏覽器裡的內容後，進度文件應被寫回');
@@ -451,7 +489,7 @@ const log = (...a) => console.log('·', ...a);
   assert.equal(await page.locator('dialog[open]').count(), 0, '較新的文件不應該詢問');
   await writeDiskText(csvName, (await diskText(csvName)).replace('別台電腦存的', '在Excel裡改過'));
   await page.reload();
-  await page.waitForSelector('dialog .dlg-head:has-text("內容不同")');
+  await page.waitForSelector('dialog .dlg-head:has-text("備份不同")');
   await page.click('dialog button:has-text("用進度文件的內容")');
   await waitSaved(/已保存/);
   assert.equal(await zhOf(2), '在Excel裡改過');
@@ -464,19 +502,21 @@ const log = (...a) => console.log('·', ...a);
   await page.evaluate(async () => { const S = BC.app.S; await BC.store.put('kv', { hash: 'x', time: 0 }, 'fileState:' + S.proj.id); });
   await writeDiskText(csvName, afterLocal.replace('在Excel裡改過', '文件這邊又改'));
   await page.reload();
-  await page.waitForSelector('dialog .dlg-head:has-text("內容不同")');
+  await page.waitForSelector('dialog .dlg-head:has-text("備份不同")');
   log('兩邊都改過', (await page.textContent('dialog .dlg-body')).slice(0, 60));
   assert.ok((await diskText(csvName)).includes('文件這邊又改'), '詢問期間不能寫入進度文件');
   // 按 Esc 關掉詢問：界面不能一直鎖著，要給出處理入口
   await page.keyboard.press('Escape');
-  await waitSaved(/還沒決定用哪一份/);
+  await waitSaved(/進度文件有問題/);
+  assert.match(await page.textContent('#blocker-text'), /還沒決定用哪一份/);
   assert.equal(await page.evaluate(() => document.body.classList.contains('loading')), false, '按 Esc 關掉詢問後界面不能一直鎖著');
   await page.waitForSelector('#blocker:visible');
   await page.click('#blocker-btn');
   await page.click('dialog button:has-text("重新檢查")');
-  await page.waitForSelector('dialog .dlg-head:has-text("內容不同")');
+  await page.waitForSelector('dialog .dlg-head:has-text("備份不同")');
   await page.click('dialog .dlg-head .x');
-  await waitSaved(/還沒決定用哪一份/);
+  await waitSaved(/進度文件有問題/);
+  assert.match(await page.textContent('#blocker-text'), /還沒決定用哪一份/);
   await page.waitForTimeout(2600);
   assert.ok((await diskText(csvName)).includes('文件這邊又改'), '沒決定之前不能寫入進度文件');
   await page.click('#saved');
@@ -496,9 +536,10 @@ const log = (...a) => console.log('·', ...a);
     await page.evaluate(async () => { const S = BC.app.S; await BC.store.put('kv', { hash: 'x', time: 0 }, 'fileState:' + S.proj.id); });
     await writeDiskText(csvName, mine.replace('文件這邊又改', '文件那邊第三次改'));
     await page.reload();
-    await page.waitForSelector('dialog .dlg-head:has-text("內容不同")');
+    await page.waitForSelector('dialog .dlg-head:has-text("備份不同")');
     await page.keyboard.press('Escape');
-    await waitSaved(/還沒決定用哪一份/);
+    await waitSaved(/進度文件有問題/);
+    assert.match(await page.textContent('#blocker-text'), /還沒決定用哪一份/);
     await page.click('#blocker-btn');
     page.once('dialog', (dlg) => dlg.accept());
     await page.click('dialog button:has-text("用目前的內容覆蓋這個文件")');
@@ -513,7 +554,7 @@ const log = (...a) => console.log('·', ...a);
   const okText = await diskText(csvName);
   await page.evaluate(async (n) => { const w = await (await (await navigator.storage.getDirectory()).getFileHandle(n)).createWritable(); await w.write(new Uint8Array([0xa4, 0xa4, 0xa4, 0xe5, 0x2c, 0x31])); await w.close(); }, csvName);
   await page.reload();
-  await waitSaved(/尚未寫入進度文件/);
+  await waitSaved(/進度文件有問題/);
   log('進度文件損壞', await page.textContent('#saved'));
   // 進度文件不能寫的時候不能翻譯（否則譯文只會留在瀏覽器裡）：表格鎖住，中間給出處理入口
   assert.equal(await page.evaluate(() => document.getElementById('work').inert), true, '進度文件有問題時表格應該鎖住');
@@ -543,7 +584,8 @@ const log = (...a) => console.log('·', ...a);
     const beforeText = await diskText(csvName);
     await page.evaluate(async (n) => { await (await navigator.storage.getDirectory()).removeEntry(n); }, csvName);
     await page.reload();
-    await waitSaved(/找不到進度文件/);
+    await waitSaved(/進度文件有問題/);
+    assert.match(await page.textContent('#blocker-text'), /找不到進度文件/);
     assert.equal(await page.evaluate(() => document.getElementById('work').inert), true);
     await page.click('#blocker-btn');
     await page.click('dialog button:has-text("用備份在存檔文件夾另存一份")');
@@ -559,7 +601,8 @@ const log = (...a) => console.log('·', ...a);
     await page.keyboard.insertText('文件被刪時打的字');
     await page.evaluate(async (n) => { await (await navigator.storage.getDirectory()).removeEntry(n); }, csvName);
     await page.keyboard.press('Control+s');
-    await waitSaved(/找不到進度文件/);
+    await waitSaved(/進度文件有問題/);
+    assert.match(await page.textContent('#blocker-text'), /找不到進度文件/);
     assert.equal(await page.evaluate(() => document.getElementById('work').inert), true, '進度文件不見了，表格應該鎖住');
     await page.waitForSelector('#blocker:visible');
     await page.click('#blocker-btn');
@@ -580,12 +623,56 @@ const log = (...a) => console.log('·', ...a);
   await page.evaluate(() => { const real = BC.disk.write; let n = 0; BC.disk.write = (...a) => (n++ < 1 ? Promise.reject(new Error('模擬文件被佔用')) : real(...a)); });
   await page.locator('#grid .row').nth(5).locator('textarea').click();
   await page.keyboard.insertText('寫入失敗後的修改');
-  await waitSaved(/保存失敗/);
+  await waitSaved(/沒保存成功/);
   log('寫入失敗', await page.textContent('#saved'));
   await page.keyboard.press('Control+s');
   await waitSaved(/已保存/);
   assert.ok((await diskText(csvName)).includes('寫入失敗後的修改'));
   log('重試後', await page.textContent('#saved'));
+
+  // (5) 寫入許可被收回：不會自動重試，提示要叫使用者點「允許」；點了之後寫進去
+  {
+    const box = page.locator('#grid .row').nth(5).locator('textarea');
+    const before = await box.inputValue();
+    await page.evaluate(() => { const real = BC.disk.write; let n = 0; BC.disk.write = (...a) => (n++ < 1 ? Promise.reject(new DOMException('模擬文件被佔用', 'NotAllowedError')) : real(...a)); });
+    await box.click();
+    await page.keyboard.insertText('許可收回後的修改');
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('.toast.error.sticky:has-text("請點表格中間的「允許」")');
+    assert.equal(await page.textContent('#blocker-btn'), '允許');
+    assert.ok(!(await diskText(csvName)).includes('許可收回後的修改'));
+    await page.click('#blocker-btn');
+    await waitSaved(/已保存/);
+    assert.ok((await diskText(csvName)).includes('許可收回後的修改'));
+    await page.click('.toast.error:has-text("請點表格中間的「允許」") .toast-x');
+
+    // (6) 備份和進度文件都寫不進去：不能說譯文還在備份裡
+    const LOST = '⚠ 譯文沒能保存。請不要關閉頁面，並聯絡負責人。';
+    await page.evaluate(() => {
+      window.__real = { save: BC.store.saveRows, write: BC.disk.write };
+      BC.store.saveRows = () => Promise.reject(new Error('模擬文件被佔用'));
+      BC.disk.write = () => Promise.reject(new DOMException('模擬文件被佔用', 'NotFoundError'));
+    });
+    await box.click();
+    await page.keyboard.insertText('備份寫不進時的修改');
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('.toast.error.sticky:has-text("臨時備份沒寫成")');
+    await page.waitForSelector('.toast.error.sticky:has-text("' + LOST + '")');
+    await page.click('#blocker-btn');
+    const dlgText = await page.textContent('dialog .dlg-body');
+    assert.ok(dlgText.includes(LOST) && !dlgText.includes('另有一份備份'), dlgText);
+    await page.click('dialog .dlg-head .x');
+    await page.evaluate(() => { BC.store.saveRows = window.__real.save; BC.disk.write = window.__real.write; });
+    await page.click('#blocker-btn');
+    await page.click('dialog button:has-text("重新檢查")');
+    await waitSaved(/已保存/);
+    assert.ok((await diskText(csvName)).includes('備份寫不進時的修改'), '恢復之後要把修改寫進去');
+    while (await page.locator('.toast.error .toast-x').count()) await page.locator('.toast.error .toast-x').first().click();
+    await box.fill(before);
+    await page.keyboard.press('Control+s');
+    await waitSaved(/已保存/);
+    log('許可被收回、備份寫不進', '提示和實際情況一致');
+  }
 
   // ----- 保存的節奏：進度文件隔一段時間才寫，瀏覽器備份在離開格子時寫 -----
   {
@@ -724,7 +811,7 @@ const log = (...a) => console.log('·', ...a);
     await page.evaluate(() => BC.app.openFromFile());
     page.off('dialog', leave);
     await waitSaved(/已保存/);
-    assert.equal(await page.locator('dialog .dlg-head:has-text("內容不同")').count(), 0, '重選同一個文件不應該詢問');
+    assert.equal(await page.locator('dialog .dlg-head:has-text("備份不同")').count(), 0, '重選同一個文件不應該詢問');
     if ((await zhOf(7)) !== '重選同一文件') {
       const idb = await page.evaluate(async () => (await BC.store.rows(BC.app.S.proj.id)).map((r, i) => (r.zh === '重選同一文件' ? i : -1)).filter((i) => i >= 0));
       console.log('DEBUG 重選同一文件', JSON.stringify({ pre, post: await where(), idb, file: (await diskText(csvName)).includes('重選同一文件'), rev: await page.evaluate(() => BC.app.S.proj.rev) }));
@@ -956,7 +1043,7 @@ const log = (...a) => console.log('·', ...a);
     await page.click('#btn-projects');
     await page.click('dialog .item:has-text("scenario・紅色・初翻") button:has-text("打開")');
     await page.waitForFunction(() => !/不在存檔文件夾裡/.test(document.getElementById('saved').textContent) && /已保存/.test(document.getElementById('saved').textContent), null, { timeout: 20000 }).catch(async (e) => { console.log('DEBUG saved=', await page.textContent('#saved'), 'toasts=', await page.$$eval('.toast', (t) => t.map((x) => x.textContent)), 'dialogs=', await page.$$eval('dialog .dlg-head', (t) => t.map((x) => x.textContent))); throw e; });
-    assert.equal(await page.locator('dialog .dlg-head:has-text("內容不同")').count(), 0);
+    assert.equal(await page.locator('dialog .dlg-head:has-text("備份不同")').count(), 0);
   }
 
   // ---------- 工具函數：導入一份表格、導出並讀回 ----------
@@ -1149,7 +1236,7 @@ const log = (...a) => console.log('·', ...a);
     await S((i) => BC.grid.focusRow(BC.app.S.rows[i], true), mt[0]);
     assert.equal(await page.locator('#panel h4:has-text("術語") button:has-text("新增本地術語")').count(), 1, '按鈕要在「術語」小標題旁');
     await page.click('#panel button:has-text("新增本地術語")');
-    assert.match(await page.textContent('dialog[open]'), /僅自己可見，保存後立即生效。會同步給負責人；被統一術語表收錄後自動移除。/);
+    assert.match(await page.textContent('dialog[open]'), /保存後立即生效，會發給負責人。收進術語表後自動移除。/);
     await page.fill('#mt-ja', mt[1]);
     await page.fill('#mt-zh', '自訂譯名');
     await page.click('dialog .dlg-foot button.primary');
@@ -1383,7 +1470,7 @@ const log = (...a) => console.log('·', ...a);
   assert.ok((await S(() => BC.app.S.rows[2].zh)).length === ja2.length + 1);
   // 重複句：第 5、6 行原文相同，譯文不同時兩行都有標記
   await S(() => { BC.grid.setZh(BC.app.S.rows[4], '同一句的譯法甲'); BC.grid.setZh(BC.app.S.rows[5], '同一句的譯法乙'); });
-  assert.match(await rowLoc(4).locator('.p-alert').getAttribute('title'), /原文相同的行譯文不一致/);
+  assert.match(await rowLoc(4).locator('.p-alert').getAttribute('title'), /原文相同、譯文不同/);
   // 三角感歎號：顏色取最高的級別，超過一種問題時旁邊有數字，數字和提示裡的條數一致
   const alerts = await S(() => [...document.querySelectorAll('#grid .p-alert')].map((el) => [el.className.match(/lv-(\w+)/)[1], el.title.split('\n').length, el.querySelector('b') ? +el.querySelector('b').textContent : 1]));
   assert.ok(alerts.length > 0 && alerts.every(([lv, lines, n]) => ['err', 'warn', 'info'].includes(lv) && lines === n), '三角感歎號的數字不對：' + JSON.stringify(alerts.slice(0, 5)));
@@ -1398,12 +1485,12 @@ const log = (...a) => console.log('·', ...a);
   assert.equal(oneLine.length, 1, '單行的格子，中間列的高度應該都一樣：' + oneLine);
   // 別的顏色的行不收進來：沒有「本文件其他部分」這份參考數據
   assert.equal(await S(async () => (await BC.store.all('tms')).filter((t) => t.id[0] === 'p').length), 0, '不應該存別的顏色的譯文');
-  assert.match(await rowLoc(5).locator('.p-alert').getAttribute('title'), /原文相同的行譯文不一致/);
+  assert.match(await rowLoc(5).locator('.p-alert').getAttribute('title'), /原文相同、譯文不同/);
   await page.selectOption('#filter', 'dup');
-  log('重複句不一致', await page.textContent('#shown'), '；面板', (await page.textContent('#panel')).replace(/\s+/g, ' ').match(/相同原文的其他行.{0,40}/)[0]);
+  log('重複句不一致', await page.textContent('#shown'), '；面板', (await page.textContent('#panel')).replace(/\s+/g, ' ').match(/原文相同的其他行.{0,40}/)[0]);
   await page.selectOption('#filter', 'all');
   await S(() => BC.grid.setZh(BC.app.S.rows[5], '同一句的譯法甲'));
-  assert.doesNotMatch((await rowLoc(4).locator('.p-alert').count()) ? await rowLoc(4).locator('.p-alert').getAttribute('title') : '', /原文相同的行譯文不一致/, '改成一致後這一條提示消失');
+  assert.doesNotMatch((await rowLoc(4).locator('.p-alert').count()) ? await rowLoc(4).locator('.p-alert').getAttribute('title') : '', /原文相同、譯文不同/, '改成一致後這一條提示消失');
   // 備註
   await rowLoc(6).locator('textarea').click();
   await page.locator('#panel .note-box').click();
@@ -1481,18 +1568,23 @@ const log = (...a) => console.log('·', ...a);
     const bad = await mk('badinfo.xlsx', red.slice(0, 5).map((c) => [c[0], '紅色', '', '', c[4], '', '', '', '']), [['項目', 'demo'], ['密鑰', 'k123'], ['字數上限', '75']]);
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), (async () => { await page.click('#btn-projects'); await page.click('dialog button:has-text("導入新的 Excel")'); })()]);
     await chooser.setFiles(bad);
-    await page.waitForSelector('.toast.error:has-text("格式不合法")');
-    log('info 缺行', await page.textContent('.toast.error:has-text("格式不合法")'));
+    await page.waitForSelector('.toast.error:has-text("項目非法，請聯絡負責人。")');
+    assert.equal(await page.textContent('.toast.error:has-text("項目非法") span'), '項目非法，請聯絡負責人。');
+    assert.ok(consoleLines.some((x) => x.includes('格式不合法')), '具體原因要寫進 console');
+    log('info 缺行', await page.textContent('.toast.error:has-text("項目非法")'));
     assert.equal(await page.locator('dialog').count(), 0);
+    await page.click('.toast.error:has-text("項目非法") .toast-x');
   }
   // 項目或密鑰沒填：不能加載（沒有它們取不到術語和錯詞庫）
   for (const [who, info, want] of [['項目', [['項目', ''], ['密鑰', 'k123']], '沒有填項目，'], ['密鑰', [['項目', 'demo'], ['密鑰', '']], '沒有填密鑰，'], ['兩個都', [['項目', ''], ['密鑰', '']], '沒有填項目和密鑰，']]) {
     const blank = await mk('blank.xlsx', red.slice(0, 5).map((c) => [c[0], '紅色', '', '', c[4], '', '', '', '']), info.concat([['單行字數上限', ''], ['單格字數上限', ''], ['行數一致', '']]));
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), (async () => { await page.click('#btn-projects'); await page.click('dialog button:has-text("導入新的 Excel")'); })()]);
+    const from = consoleLines.length;
     await chooser.setFiles(blank);
-    await page.waitForSelector('.toast.error:has-text("' + want + '")');
+    await page.waitForSelector('.toast.error:has-text("項目非法，請聯絡負責人。")');
+    assert.ok(consoleLines.slice(from).some((x) => x.includes(want)), who + '沒填：原因要寫進 console');
     assert.equal(await page.locator('dialog').count(), 0, who + '沒填時不能進到選顏色那一步');
-    await page.click('.toast.error:has-text("' + want + '") .toast-x');
+    await page.click('.toast.error:has-text("項目非法") .toast-x');
   }
   log('項目或密鑰沒填', '三種情況都拒絕加載');
   // 項目或密鑰不對：雲後台明確不認，就不導入（導入了術語也永遠取不到，重新導入還會被「已經導入過」擋住）；提示留著不自動消失
@@ -1505,16 +1597,18 @@ const log = (...a) => console.log('·', ...a);
     await page.waitForSelector('dialog .chips .chip-btn');
     await page.click('dialog .chip-btn:has-text("紅色")');
     await page.click('dialog .chip-btn:text-is("初翻")');
+    const keyFrom = consoleLines.length;
     await page.click('dialog .dlg-foot button.primary');
-    await page.waitForSelector('.toast.error:has-text("項目或密鑰不對")');
-    log('密鑰不對', (await page.textContent('.toast.error:has-text("項目或密鑰不對")')).slice(0, 60));
+    await page.waitForSelector('.toast.error:has-text("項目非法")');
+    assert.ok(consoleLines.slice(keyFrom).some((x) => x.includes('雲後台不認這份表格的項目或密鑰')), '界面上不說原因，具體原因要寫進 console：' + consoleLines.slice(keyFrom).join(' | '));
+    log('密鑰不對', (await page.textContent('.toast.error:has-text("項目非法")')).slice(0, 60));
     // 提示要顯示在對話框上面（放在對話框裡），不能被遮罩壓住；長的錯誤提示不自動消失，要能手動關
     assert.equal(await page.evaluate(() => !!document.querySelector('dialog[open] #toasts .toast.sticky')), true, '錯誤提示應放在開著的對話框裡，且不自動消失');
     assert.equal(await page.evaluate(() => { const t = document.querySelector('.toast.error:last-child'), r = t.getBoundingClientRect(); const top = document.elementFromPoint(r.left + 5, r.top + 5); return !!top && t.contains(top); }), true, '錯誤提示不能被對話框蓋住');
     assert.notEqual(await page.textContent('#proj-name'), 'wrongkey・紅色・初翻', '密鑰不對時不能建出稿件');
     assert.equal(await page.evaluate(async () => (await BC.workdir.used('wrongkey・紅色・初翻'))), false, '也不能留下進度文件');
-    await page.click('.toast.error:has-text("項目或密鑰不對") .toast-x');
-    assert.equal(await page.locator('.toast.error:has-text("項目或密鑰不對")').count(), 0, '提示可以手動關掉');
+    await page.click('.toast.error:has-text("項目非法") .toast-x');
+    assert.equal(await page.locator('.toast.error:has-text("項目非法")').count(), 0, '提示可以手動關掉');
     await page.click('dialog .dlg-head .x');
     // 密鑰對的同一份表格：照常導入，用來查字數上限
     await importFile(await mk('limits.xlsx', body, info('k123')), '初翻', false);
@@ -1548,9 +1642,9 @@ const log = (...a) => console.log('·', ...a);
     const cur = await diskText(proofCsv);
     await writeDiskText(proofCsv, cur.replace('初翻譯文5。', '別的程序改的譯文5。'));
     await typeIn(7, '工具這邊同時也改了');
-    await page.waitForSelector('dialog .dlg-head:has-text("內容不同")', { timeout: 20000 });
+    await page.waitForSelector('dialog .dlg-head:has-text("備份不同")', { timeout: 20000 });
     assert.ok((await diskText(proofCsv)).includes('別的程序改的譯文5。'), '發現文件被改過後不能直接覆蓋');
-    await page.click('dialog button:has-text("用瀏覽器裡的內容")');
+    await page.click('dialog button:has-text("用這台電腦的備份")');
     await waitSaved(/已保存/);
     assert.ok((await diskText(proofCsv)).includes('工具這邊同時也改了'));
     log('工具開著時進度文件被別處改動', '先詢問，沒有直接覆蓋');
@@ -1693,7 +1787,7 @@ const log = (...a) => console.log('·', ...a);
     const opts = () => page.$$eval('#filter option[data-name]', (els) => Object.fromEntries(els.map((e) => [e.value, e.hidden ? null : e.textContent])));
     // 下拉裡的行數是跟著進度欄刷新的，而進度欄在改動之後 0.3 秒才刷新：等它刷新了再比（以前直接讀，偶爾讀到刷新之前的）
     await page.waitForFunction(() => /（2）/.test(document.querySelector('#filter option[value=errAll]').textContent), null, { timeout: 5000 });
-    assert.deepEqual(await opts(), { errAll: '全部錯誤（2）', errWord: '錯詞（1）', errKana: null, errFmt: '格式錯誤（1）', errCode: null, infoAll: '全部提醒（2）', miss: null, dup: '相同原文譯文不一致（2）' });
+    assert.deepEqual(await opts(), { errAll: '全部錯誤（2）', errWord: '錯詞（1）', errKana: null, errFmt: '格式錯誤（1）', errCode: null, infoAll: '全部提醒（2）', miss: null, dup: '原文相同、譯文不同（2）' });
     for (const [value, want] of [['errWord', [5]], ['errFmt', [4]], ['errAll', [4, 5]], ['dup', [0, 1]], ['infoAll', [0, 1]]]) {
       await page.selectOption('#filter', value);
       assert.deepEqual(await R(() => BC.app.S.rows.filter((r) => !r.el.hidden).map((r) => r.i)), want, '篩選 ' + value);
@@ -2222,7 +2316,7 @@ const log = (...a) => console.log('·', ...a);
   {
     const ver = await page.evaluate(() => BC.config.version);
     assert.match(ver, /^\d+\.\d+$/, '打包出來的工具要帶版本號');
-    assert.ok((await page.textContent('#dict-info')).includes('工具版本：' + ver), await page.textContent('#dict-info'));
+    assert.ok((await page.textContent('#dict-info')).includes('工具版本 ' + ver), await page.textContent('#dict-info'));
     const [major, minor] = ver.split('.').map(Number), next = major + '.' + (minor + 1);
     const REL = '/tool/project/demo/k123/release', GET = '/tool/project/demo/k123/download';
     const publish = (obj) => { served[REL] = Buffer.from(JSON.stringify(obj)); };
@@ -2297,12 +2391,18 @@ const log = (...a) => console.log('·', ...a);
     assert.equal(await page.$$eval('#tool-pick', (e) => e.length), 1);
     await page.click('dialog[open] >> nth=-1 >> .dlg-head .x');
     // 後台給的不是要更新的那一版（比如還是舊的）、或者不完整：不寫
+    const GIVE_UP = '.toast.error.sticky:has-text("沒能下載新版，請稍後再試，或聯絡負責人。")';
+    const failedDownload = async (why) => {
+      const from = consoleLines.length;
+      await page.click('#btn-release-get');
+      await page.waitForSelector(GIVE_UP);
+      assert.ok(consoleLines.slice(from).some((x) => x.includes(why)), '原因要寫進 console：' + why);
+      await page.click(GIVE_UP + ' .toast-x');
+    };
     served[GET] = Buffer.from(MINE);
-    await page.click('#btn-release-get');
-    await page.waitForSelector('.toast.error:has-text("不是要更新的那一版")');
+    await failedDownload('不是要更新的那一版');
     served[GET] = Buffer.from(NEW.toString('utf8').replace('</html>', ''));
-    await page.click('#btn-release-get');
-    await page.waitForSelector('.toast.error:has-text("不完整")');
+    await failedDownload('不完整');
     // 重新載入之後核對：說是更新到了新版，頁面卻還是舊的 → 寫進的不是正在用的文件，要告訴使用者並忘掉那個文件
     await page.evaluate((v) => { sessionStorage.setItem('babacat-updated-to', v); }, next);
     await page.evaluate(() => BC.app.checkUpdated());
@@ -2327,11 +2427,9 @@ const log = (...a) => console.log('·', ...a);
     served[GET] = NEW;
     // 後台回的不是工具（出錯頁之類）：不保存，說清楚
     served[GET] = Buffer.from('<html><body>502 Bad Gateway</body></html>');
-    await page.click('#btn-release-get');
-    await page.waitForSelector('.toast.error:has-text("下載到的不是工具文件")');
+    await failedDownload('下載到的不是工具文件');
     delete served[GET];
-    await page.click('#btn-release-get');
-    await page.waitForSelector('.toast.error:has-text("雲後台上找不到這一版")');
+    await failedDownload('雲後台上找不到這一版');
     served[GET] = NEW;
     // 後台返回的字段類型不對：不報錯、不提示
     for (const bad of [{ latest: 12, min: { toString: 1 }, date: {}, notes: [] }, { latest: null, min: null }, [], 'x', { latest: next, min: 3 }]) {
@@ -2373,6 +2471,29 @@ const log = (...a) => console.log('·', ...a);
     assert.equal(await getFile(TOOL), NEW.toString('utf8'));
     await page.screenshot({ path: path.join(outDir, 'release_forced.png') });
     log('新版本', '目前 ' + ver + '；提示、下載、強制更新都驗過');
+
+    // 強制更新時正好碰上進度文件被別的程序改過：那一次沒寫成，不能說「已保存」
+    publish({ latest: next, date: '2027-01-02', notes: '', min: '' });
+    await page.evaluate(() => sessionStorage.removeItem('babacat-updated-to'));
+    await page.reload();
+    await waitSaved(/已保存/);
+    await page.waitForSelector('#release-bar:not([hidden])', { timeout: 30000 });
+    publish({ latest: next, date: '2027-01-02', notes: '', min: next });
+    await page.evaluate(async () => {
+      const S = BC.app.S, handle = S.disk.handle;
+      const bytes = await (await handle.getFile()).arrayBuffer();
+      await new Promise((r) => setTimeout(r, 20));
+      const w = await handle.createWritable(); await w.write(bytes); await w.close();   // 內容不變，只是修改時間變了
+      BC.grid.setZh(S.rows.find((r) => !r.lock), '強更撞上外部修改');
+      await BC.app.checkRelease();
+    });
+    await page.waitForSelector('#forced-update[open] #forced-unsaved');
+    assert.equal(await page.$$eval('#forced-saved', (e) => e.length), 0);
+    assert.equal(await page.textContent('#forced-unsaved'), '※還有修改沒保存。請先不要關閉頁面：關掉正開著進度文件的 Excel，再點「重試保存」。還不行請聯絡負責人。');
+    await waitSaved(/已保存/);
+    await page.click('#btn-forced-save');
+    await page.waitForSelector('#forced-update #forced-saved');
+    assert.ok((await diskText()).includes('強更撞上外部修改'));
   }
   log('錯誤', errors);
   await browser.close();

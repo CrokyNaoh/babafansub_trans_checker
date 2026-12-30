@@ -67,7 +67,7 @@
     const zip = BC.zip.read(buf);
     const text = async (name) => { const b = await zip.get(name); return b ? dec.decode(b) : null; };
     const wbXml = await text('xl/workbook.xml');
-    if (!wbXml) throw new Error('找不到工作簿內容，請確認是 .xlsx 文件');
+    if (!wbXml) { console.warn('找不到工作簿內容'); throw new Error('這個文件打不開，請確認是完好的 .xlsx 文件。'); }
     const relsXml = (await text('xl/_rels/workbook.xml.rels')) || '';
     const rels = {};
     relsXml.replace(/<Relationship\b([^>]*?)\/?>/g, (m, a) => {
@@ -109,7 +109,7 @@
   async function readSheet(wb, sheetIdx, opts) {
     const maxCols = (opts && opts.maxCols) || 60;
     const xml = await wb.text(wb.sheets[sheetIdx].path);
-    if (xml == null) throw new Error('找不到工作表內容');
+    if (xml == null) { console.warn('找不到工作表內容'); throw new Error('這個文件打不開，請確認是完好的 .xlsx 文件。'); }
     const sst = await wb.sharedStrings();
     const rows = [];
     const rowRe = reRow(), cellRe = reCell();
@@ -237,7 +237,7 @@
       last = rowRe.lastIndex;
       done++;
     }
-    if (done !== wanted.size) throw new Error('有 ' + (wanted.size - done) + ' 行在原文件裡找不到，已取消導出');
+    if (done !== wanted.size) throw new Error('有 ' + (wanted.size - done) + ' 行在導入時的表格裡找不到，已取消導出');
     out.push(xml.slice(last));
     const newSheet = enc.encode(out.join(''));
     const newWb = enc.encode(forceRecalc(wb.wbXml));

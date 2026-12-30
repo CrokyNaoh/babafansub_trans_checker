@@ -24,7 +24,7 @@
         h('span', { class: 'term-ja', lang: 'ja' }, t.ja),
         h('span', { class: 'term-zh' }, t.zh.map((z, k) => [k ? ' / ' : '', btn('link', z, () => BC.grid.insertAtCaret(row, z), '插入到光標位置（用鍵盤選：Ctrl+Shift+L）'), (t.mineZh || []).includes(z) ? h('i', { class: 'mine-mark', title: '本地術語' }) : null])),
         t.note ? h('span', { class: 'note' }, t.note) : null,
-        t.used === false ? h('span', { class: 'flag' }, '未照用') : null
+        t.used === false ? h('span', { class: 'flag' }, '術語沒照用') : null
       )),
       trans.map((t) => h('div', { class: 'term trans' }, h('span', { class: 'term-ja', lang: 'ja' }, t.word), h('span', { class: 'term-zh' }, t.desc), h('span', { class: 'note' }, '易塞翻詞')))
     );
@@ -51,7 +51,7 @@
     if (!others.length) return null;
     const differs = (o) => row.zh !== '' && o.zh !== '' && !BC.grid.sameZh(o.zh, row.zh);
     const sorted = others.slice().sort((a, b) => differs(b) - differs(a) || a.i - b.i).slice(0, 8);
-    return section('相同原文的其他行（共 ' + others.length + ' 行）', sorted.map((o) => h('div', { class: 'sim' + (differs(o) ? ' conflict' : '') },
+    return section('原文相同的其他行（共 ' + others.length + ' 行）', sorted.map((o) => h('div', { class: 'sim' + (differs(o) ? ' conflict' : '') },
       h('div', { class: 'sim-head' }, h('b', { class: differs(o) ? '' : 'full' }, differs(o) ? '譯文不同' : o.zh === '' ? '未翻譯' : row.zh === '' ? '已翻譯' : '譯文相同'),
         btn('link', '第 ' + o.r + ' 行', () => BC.app.jumpTo(o.i), '跳到這一行'),
         o.zh !== '' && o.zh !== row.zh && !row.lock ? btn('mini', '套用', () => BC.grid.setZh(row, o.zh)) : null),
@@ -101,14 +101,14 @@
     const show = BC.ui.guard(async () => {
       const list = (await BC.store.history(S.proj.id, row.i)).reverse().slice(0, 15);
       box.textContent = '';
-      if (!list.length) { box.append(h('div', { class: 'muted' }, '這一行還沒有修改記錄')); return; }
+      if (!list.length) { box.append(h('div', { class: 'muted' }, '這一行還沒有歷史版本')); return; }
       for (const rec of list) {
         box.append(h('div', { class: 'hist' },
           h('div', { class: 'sim-head' }, h('span', { class: 'muted' }, BC.ui.fmtTime(rec.t)), row.lock ? null : btn('mini', '還原', () => BC.grid.setZh(row, rec.zh))),
           h('div', { class: 'sim-zh' }, rec.zh || '（空白）')));
       }
     });
-    return section('歷史版本', btn('link', '顯示這一行的修改記錄', show), box);
+    return section('歷史版本', btn('link', '顯示歷史版本', show), box);
   }
 
   /**
@@ -153,7 +153,7 @@
         row.lock ? null : btn('mini', '直接採用原文', () => BC.grid.setZh(row, row.ja), 'Ctrl+Insert'),
         // 前面帶鎖的圖標，和中間列裡鎖定的那個圖標對得上
         btn('mini', [BC.ui.icon('lock'), row.lock ? '解鎖這一行' : '鎖定這一行'], () => BC.grid.toggleLock(row), 'Ctrl+L')),
-      row.lock ? h('div', { class: 'lock-note' }, '已鎖定，解鎖後才能修改。') : null,
+      row.lock ? h('div', { class: 'lock-note' }, '已鎖定，按 Ctrl+L 解鎖。') : null,
       versions(row),
       issueList(row),
       // 長度固定的放前面（備註、歷史版本、術語），會很長的列表（相同原文的其他行、相似句）放後面
