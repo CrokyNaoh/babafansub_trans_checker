@@ -67,7 +67,7 @@
   function toast(msg, type) {
     const box = seatToasts(), text = String(msg);
     for (const old of [...box.children]) if (old.dataset.text === text) old.remove();   // 同一句不疊著出現
-    const el = h('div', { class: 'toast ' + (type || 'info'), dataset: { text } }, h('span', null, text));
+    const el = h('div', { class: 'toast ' + (type || 'info'), dataset: { text } }, type === 'error' ? icon('alert') : null, h('span', null, text));
     // 長的錯誤說明幾秒鐘讀不完：留著，等使用者自己關
     const sticky = type === 'error' && text.length >= TOAST_LONG;
     if (type === 'error') el.append(h('button', { type: 'button', class: 'toast-x', title: '關閉', 'aria-label': '關閉這條提示', onclick: () => el.remove() }, '×'));

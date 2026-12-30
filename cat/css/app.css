@@ -429,8 +429,12 @@ dialog.dlg.busy { width: auto; }
 .help ul { margin: 0 0 10px; padding-left: 20px; }
 
 #toasts { position: fixed; right: 16px; bottom: 34px; z-index: 100; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
-.toast { background: var(--tip); color: #fff; padding: 8px 14px; border-radius: 6px; max-width: 480px; box-shadow: 0 6px 20px rgba(0, 0, 0, .28); }
-.toast.error { background: #a4161f; }
+/* 右下角的提示和鼠標懸浮框是同一種樣子，跟著外觀走（原來是黑底白字、錯誤整塊深紅，在淺色外觀裡太重；用戶 2026-12-30 選的 1c）。
+   普通提示不帶色條；錯誤左邊一條紅色條，前面一個紅色的警告小圖標。
+   色條不能用強調色區分種類：兩種外觀的強調色是粉色，和錯誤的紅色分不開 */
+.toast { background: var(--tip-bg); color: var(--tip-ink); border: 1px solid var(--tip-line); padding: 8px 14px; border-radius: 6px; max-width: 480px; box-shadow: 0 4px 14px rgba(0, 0, 0, .14); }
+.toast.error { border-left: 4px solid var(--err); gap: 8px; }
+.toast.error > svg.i { flex: none; width: 17px; height: 17px; margin-top: 3px; color: var(--err); }
 .toast { display: flex; align-items: flex-start; gap: 10px; }
 .toast > span { white-space: pre-wrap; }
 .help table.keys { border-collapse: collapse; margin: 0 0 10px; }
@@ -439,8 +443,8 @@ dialog.dlg.busy { width: auto; }
 /* 標籤列很窄：篩選生效時漏斗讓位給清除鈕，「標籤」兩個字不折行 */
 #hf-tag { white-space: nowrap; padding-left: 2px; padding-right: 2px; }
 #hf-tag.on svg.i { display: none; }
-#toasts .toast-x { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .18); color: #fff; font-size: 14px; line-height: 20px; cursor: pointer; }
-#toasts .toast-x:hover { background: rgba(255, 255, 255, .34); }
+#toasts .toast-x { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--muted) 22%, transparent); color: var(--tip-ink); font-size: 14px; line-height: 20px; cursor: pointer; }
+#toasts .toast-x:hover { background: color-mix(in srgb, var(--muted) 42%, transparent); }
 /* 導出結果、文件差異對話框裡的說明塊 */
 #export-result .export-warn { padding: 6px 9px; border-radius: max(3px, calc(var(--radius) - 2px)); background: color-mix(in srgb, var(--err) 9%, var(--surface)); }
 .diff-list { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; }

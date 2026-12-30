@@ -169,6 +169,8 @@ const log = (...a) => console.log('·', ...a);
   await page.click('dialog .dlg-foot button.primary');
   await page.waitForSelector('.toast.error');
   assert.match(await page.textContent('.toast.error'), /請先點擊自己負責的顏色/);
+  // 提示的樣子跟著外觀走：淺色外觀是白底深字（不是黑底白字）；錯誤靠左邊的紅色條和警告小圖標區分，不整塊變紅
+  assert.deepEqual(await page.$eval('.toast.error', (e) => { const cs = getComputedStyle(e), tip = getComputedStyle(document.body); return [cs.backgroundColor === 'rgb(255, 255, 255)', cs.color !== 'rgb(255, 255, 255)', cs.borderLeftWidth, cs.borderLeftColor === tip.getPropertyValue('--err').trim() || /^rgb\(2\d\d, \d+, \d+\)$/.test(cs.borderLeftColor), e.querySelectorAll('svg.i').length, e.querySelectorAll('.toast-x').length]; }), [true, true, '4px', true, 1, 1]);
   // 顏色、階段要看得出是按鈕：有邊框、有底色；選中後底色變成主色
   const chipLook = () => page.locator('dialog .chip-btn:has-text("紅色")').evaluate((e) => { const c = getComputedStyle(e); return [c.borderTopWidth, c.borderTopColor, c.backgroundColor]; });
   const look0 = await chipLook();
@@ -186,6 +188,7 @@ const log = (...a) => console.log('·', ...a);
   await page.waitForSelector('#grid .row .c-zh textarea', { timeout: 120000 });
   await page.waitForFunction(() => /已保存/.test(document.getElementById('saved').textContent), null, { timeout: 20000 });
   const csvName = 'scenario・紅色・初翻_譯文.csv';
+  assert.deepEqual(await page.$eval('.toast:not(.error)', (e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).borderLeftWidth, e.querySelectorAll('svg').length, e.querySelectorAll('.toast-x').length]), ['rgb(255, 255, 255)', '1px', 0, 0], '普通提示不帶色條、圖標和關閉鈕');
   log('導入提示', await page.textContent('.toast:not(.error)'));
   // 標了「回看去抄作業」的行：初翻階段鎖定、不算進度、不算「未翻譯」，篩選裡能單獨看；手動解鎖後可以照常改
   {
