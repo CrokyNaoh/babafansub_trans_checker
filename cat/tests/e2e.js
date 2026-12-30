@@ -2127,8 +2127,16 @@ const log = (...a) => console.log('·', ...a);
     await rowLoc(0).locator('textarea').click();
     await page.waitForFunction(() => /Ctrl\+3/.test(document.getElementById('panel').textContent), null, { timeout: 10000 });
     const btns = () => page.$$eval('#panel .sim', (els) => els.map((e) => { const b = e.querySelector('button.mini'); return [e.querySelector('.sim-zh').textContent, b ? b.textContent : null]; }));
-    assert.deepEqual(await btns(), [['汪汪！', '套用Ctrl+1'], ['汪汪！', '套用Ctrl+1'], ['（空）', null], ['汪！汪！', '套用Ctrl+2'], ['汪汪汪！', '套用Ctrl+3']],
-      '原文相同的在前，相同的譯文同一個號，沒翻譯的不編號，相似句接著編');
+    assert.deepEqual(await btns(), [['汪汪！', '套用Ctrl+1'], ['汪！汪！', '套用Ctrl+2'], ['汪汪汪！', '套用Ctrl+3']],
+      '原文相同的在前，相同的譯文合成一張卡片，相似句接著編');
+    // 相同譯文的兩行合在一張卡片上，行號都列出來；沒翻譯的那一行不展開成卡片，合成最後一行小字
+    assert.deepEqual(await page.$$eval('#panel .sim .dup-rows', (els) => els.map((e) => e.textContent)), ['第 3、4 行', '第 7 行']);
+    assert.equal(await page.textContent('#panel .dup-todo'), '未翻譯 1 行：第 5 行');
+    assert.ok(/共 4 行/.test(await page.textContent('#panel')), '標題上仍然是總行數');
+    await page.click('#panel .sim .dup-rows button:has-text("4")');
+    assert.equal(await S(() => BC.app.S.active.i), 2, '點卡片上的行號跳到那一行');
+    await rowLoc(0).locator('textarea').click();
+    await page.waitForFunction(() => /Ctrl\+3/.test(document.getElementById('panel').textContent), null, { timeout: 10000 });
     await page.keyboard.press('Control+3');
     assert.equal(await S(() => BC.app.S.rows[0].zh), '汪汪汪！', 'Ctrl+3 套用相似句的譯文');
     await page.keyboard.press('Control+2');
