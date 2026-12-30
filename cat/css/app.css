@@ -95,6 +95,9 @@ body[data-theme="c"] .badge.st-unify { background: #b8574b; }
 #release-bar[hidden] { display: none; }
 #release-bar .rb-notes { color: var(--ink-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #release-bar .x { margin-left: auto; border: 0; background: none; font-size: 16px; line-height: 1; cursor: pointer; color: var(--muted); }
+#tool-pick { max-width: 560px; }
+#tool-pick .tool-path { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; }
+#tool-pick .tool-path code { min-width: 0; overflow-wrap: anywhere; padding: 2px 6px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 14%, transparent); font-size: 12.5px; user-select: all; }
 dialog.dlg.forced .dlg-body { max-width: 440px; line-height: 1.8; }
 dialog.dlg.forced .muted { margin-top: 6px; }
 dialog.dlg.forced .forced-warn { margin-top: 6px; color: var(--err); font-weight: 700; }

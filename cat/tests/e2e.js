@@ -111,7 +111,7 @@ const log = (...a) => console.log('·', ...a);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/請先點擊自己負責的顏色|請先選擇現在的階段|已經在另一個標籤頁打開|模擬文件被佔用|已經有內容了|已經導入過了|不在現在的存檔文件夾裡|沒能更新|503|404|Failed to load resource|格式不合法|下載到的不是工具文件|沒能下載新版|詞庫更新失敗|項目或密鑰不對|沒有填/.test(m.text())) errors.push('console: ' + m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/請先點擊自己負責的顏色|請先選擇現在的階段|已經在另一個標籤頁打開|模擬文件被佔用|已經有內容了|已經導入過了|不在現在的存檔文件夾裡|沒能更新|503|404|Failed to load resource|格式不合法|下載到的不是工具文件|沒能下載新版|不是要更新的那一版|不完整|詞庫更新失敗|項目或密鑰不對|沒有填/.test(m.text())) errors.push('console: ' + m.text()); });
   // 先確認以 file:// 直接打開時頁面能正常啟動（使用者實際的打開方式）
   await page.goto(file_url);
   await page.waitForSelector('#btn-workdir');
@@ -2242,13 +2242,89 @@ const log = (...a) => console.log('·', ...a);
     publish({ latest: next, date: '2027-01-02', notes: '修了幾個問題', min: '' }); await check();
     assert.ok(/工具有新版/.test(await page.textContent('#release-bar')) && (await page.textContent('#release-bar')).includes(next + '（2027-01-02）') && /修了幾個問題/.test(await page.textContent('#release-bar')), await page.textContent('#release-bar'));
     await page.screenshot({ path: path.join(outDir, 'release_bar.png'), clip: { x: 0, y: 0, width: 1500, height: 160 } });
+    // ---- 原地更新。測試裡的選擇窗口換成了「返回瀏覽器私有目錄裡名叫 __pickName 的文件」；真實的許可詢問測不到 ----
+    const TOOL = '霸霸組譯稿台.html';
+    const built = await page.evaluate(() => BC.config.built);
+    const MINE = '<!doctype html>\n<meta charset="utf-8">\n<meta name="babacat-version" content="' + ver + '|' + built + '">\n<title>正在用的</title></html>';
+    const putFile = (name, text) => page.evaluate(async ([n, t]) => { const f = await (await navigator.storage.getDirectory()).getFileHandle(n, { create: true }); const w = await f.createWritable(); await w.write(t); await w.close(); }, [name, text]);
+    const getFile = (name) => page.evaluate(async (n) => { try { return await (await (await (await navigator.storage.getDirectory()).getFileHandle(n)).getFile()).text(); } catch (e) { return null; } }, name);
+    const topBtn = 'dialog[open] >> nth=-1 >> .dlg-foot button.primary';
+    await putFile(TOOL, MINE);
+    await putFile('別的東西.html', '<html><body>這是我的筆記，不是工具</body></html>');
+    await page.click('#btn-release-get');
+    await page.waitForSelector('#tool-pick');
+    assert.ok(/請選中你正在用的工具文件「霸霸組譯稿台.html」/.test(await page.textContent('#tool-pick')) && /只需要這一次/.test(await page.textContent('#tool-pick')), await page.textContent('#tool-pick'));
+    await page.screenshot({ path: path.join(outDir, 'release_pick.png') });
+    // 在選擇窗口裡點了取消：什麼都不動，說明還留著
+    await page.evaluate(() => { window.__pickName = ''; });
+    const errsBefore = await page.$$eval('.toast.error', (e) => e.length);   // 前面留著幾條要手動關的錯誤提示，只看有沒有多出來
+    await page.click(topBtn);
+    await page.waitForTimeout(300);
+    assert.deepEqual([await getFile(TOOL), await page.$$eval('#tool-pick', (e) => e.length), (await page.$$eval('.toast.error', (e) => e.length)) - errsBefore], [MINE, 1, 0], '取消選擇：不寫文件、不報錯');
+    // 選錯了文件（不是工具）：一個字都不能動它，並說明
+    await page.evaluate(() => { window.__pickName = '別的東西.html'; });
+    await page.click(topBtn);
+    await page.waitForSelector('#tool-pick-note:not([hidden])');
+    assert.ok(/不是譯稿台的工具文件，沒有改動它/.test(await page.textContent('#tool-pick-note')));
+    assert.deepEqual([await getFile('別的東西.html'), await getFile(TOOL)], ['<html><body>這是我的筆記，不是工具</body></html>', MINE], '選錯的文件和原來的工具文件都原封不動');
+    // 選對了：新版寫進去，和後台發佈的一字不差
+    await page.evaluate((n) => { window.__pickName = n; }, TOOL);
+    await page.click(topBtn);
+    await page.waitForSelector('#tool-updated');
+    assert.equal(await getFile(TOOL), NEW.toString('utf8'), '寫進去的要和後台發佈的一字不差');
+    assert.ok((await page.textContent('#tool-updated')).includes('新版已寫進「霸霸組譯稿台.html」，請關掉這個頁面，改用它。') && (await page.$$eval('#tool-pick', (e) => e.length)) === 0);
+    await page.screenshot({ path: path.join(outDir, 'release_updated.png') });
+    await page.click(topBtn);
+    // 記住了上次選的文件：它還是「正在用的這一個」（版本和這個頁面一樣）時，不再彈選擇窗口，直接寫
+    const NEWER = Buffer.from(NEW.toString('utf8').replace('<title>新版</title>', '<title>更新的版</title>'));
+    served[GET] = NEWER;
+    await putFile(TOOL, MINE);
+    await page.evaluate(() => { window.__realOpen = window.showOpenFilePicker; window.showOpenFilePicker = async () => { throw new Error('第二次不應該再讓人選文件'); }; });
+    await page.click('#btn-release-get');
+    await page.waitForSelector('#tool-updated');
+    assert.deepEqual([await getFile(TOOL), await page.$$eval('#tool-pick', (e) => e.length)], [NEWER.toString('utf8'), 0], '第二次直接寫進上次選的文件');
+    await page.click(topBtn);
+    await page.evaluate(() => { window.showOpenFilePicker = window.__realOpen; });
+    // 記住的文件已經不是正在用的這一個了（這裡它已經是新版，頁面還是舊的；或被換成了別的東西）：不能悄悄往裡寫，重新讓人選
+    await page.click('#btn-release-get');
+    await page.waitForSelector('#tool-pick');
+    assert.equal(await getFile(TOOL), NEWER.toString('utf8'));
+    await page.click('dialog[open] >> nth=-1 >> .dlg-head .x');
+    // 連點兩下「更新」：只下載一次，只出一個窗口
+    await page.evaluate(() => { document.getElementById('btn-release-get').click(); document.getElementById('btn-release-get').click(); });
+    await page.waitForSelector('#tool-pick');
+    await page.waitForTimeout(300);
+    assert.equal(await page.$$eval('#tool-pick', (e) => e.length), 1);
+    await page.click('dialog[open] >> nth=-1 >> .dlg-head .x');
+    // 後台給的不是要更新的那一版（比如還是舊的）、或者不完整：不寫
+    served[GET] = Buffer.from(MINE);
+    await page.click('#btn-release-get');
+    await page.waitForSelector('.toast.error:has-text("不是要更新的那一版")');
+    served[GET] = Buffer.from(NEW.toString('utf8').replace('</html>', ''));
+    await page.click('#btn-release-get');
+    await page.waitForSelector('.toast.error:has-text("不完整")');
+    // 重新載入之後核對：說是更新到了新版，頁面卻還是舊的 → 寫進的不是正在用的文件，要告訴使用者並忘掉那個文件
+    await page.evaluate((v) => { sessionStorage.setItem('babacat-updated-to', v); }, next);
+    await page.evaluate(() => BC.app.checkUpdated());
+    await page.waitForSelector('#tool-wrong-file');
+    assert.ok(/寫進的不是你正在用的這個文件/.test(await page.textContent('#tool-wrong-file')));
+    assert.deepEqual(await page.evaluate(async () => [!!(await BC.store.get('kv', 'toolFile')), sessionStorage.getItem('babacat-updated-to')]), [false, null], '忘掉那個文件，核對只做一次');
+    await page.click(topBtn);
+    await page.evaluate(() => BC.app.checkUpdated());
+    await page.waitForTimeout(200);
+    assert.equal(await page.$$eval('#tool-wrong-file', (e) => e.length), 0);
+    // 不支持直接寫文件的瀏覽器：仍然走下載，文件名帶版本號
+    served[GET] = NEWER;
     {
+      await page.evaluate(() => { window.__realOpen = window.showOpenFilePicker; window.showOpenFilePicker = undefined; });
       const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#btn-release-get')]);
       assert.equal(d.suggestedFilename(), '霸霸組譯稿台_' + next + '.html');
       const file = path.join(outDir, 'release_new.html');
       await d.saveAs(file);
-      assert.ok(fs.readFileSync(file).equals(NEW), '下載到的要和後台發佈的一字不差');
+      assert.ok(fs.readFileSync(file).equals(NEWER), '下載到的要和後台發佈的一字不差');
+      await page.evaluate(() => { window.showOpenFilePicker = window.__realOpen; });
     }
+    served[GET] = NEW;
     // 後台回的不是工具（出錯頁之類）：不保存，說清楚
     served[GET] = Buffer.from('<html><body>502 Bad Gateway</body></html>');
     await page.click('#btn-release-get');
@@ -2287,10 +2363,14 @@ const log = (...a) => console.log('·', ...a);
     assert.deepEqual(await page.evaluate(() => { const ta = document.querySelector('#grid .row:not([hidden]) textarea'); if (ta) ta.focus(); return [document.getElementById('forced-update').open, !!ta && document.activeElement === ta, document.querySelectorAll('#forced-update .x').length]; }), [true, false, 0], '窗口關不掉、沒有關閉鈕、表格點不進去');
     await check();
     assert.equal(await page.$$eval('#forced-update', (e) => e.length), 1, '不會重複彈');
-    {
-      const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#btn-forced-get')]);
-      assert.equal(d.suggestedFilename(), '霸霸組譯稿台_' + next + '.html');
-    }
+    // 必須更新的窗口裡也是同一個更新
+    await putFile(TOOL, MINE);
+    await page.evaluate((n) => { window.__pickName = n; }, TOOL);
+    await page.click('#btn-forced-get');
+    await page.waitForSelector('#tool-pick');
+    await page.click(topBtn);
+    await page.waitForSelector('#tool-updated');
+    assert.equal(await getFile(TOOL), NEW.toString('utf8'));
     await page.screenshot({ path: path.join(outDir, 'release_forced.png') });
     log('新版本', '目前 ' + ver + '；提示、下載、強制更新都驗過');
   }

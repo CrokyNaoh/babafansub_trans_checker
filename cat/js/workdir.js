@@ -137,5 +137,8 @@
     try { const where = await dir.resolve(handle); return !!where && where.length === 1; } catch (e) { return false; }
   }
 
-  BC.workdir = { supported, load, choose, grant, state, ready, list, csv, used, freeName, saveSource, readSource, saveCopy, owns, csvName, srcName, safeName };
+  /** 存檔文件夾的句柄（已經允許使用時才給）：給選擇文件的窗口當起始位置用 */
+  const handle = () => (dir && granted ? dir : null);
+
+  BC.workdir = { handle, supported, load, choose, grant, state, ready, list, csv, used, freeName, saveSource, readSource, saveCopy, owns, csvName, srcName, safeName };
 })(globalThis.BC = globalThis.BC || {});

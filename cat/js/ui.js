@@ -74,7 +74,8 @@
     if (sticky) el.classList.add('sticky');
     box.append(el);
     // 太多時先拿掉會自己消失的；留著等人關的錯誤說明不能被後來的普通提示擠掉
-    while (box.children.length > TOAST_MAX) (box.querySelector('.toast:not(.sticky)') || box.firstElementChild).remove();
+    // 剛放進去的這一條不能被擠掉：以前滿屏都是要手動關的錯誤時，新來的短提示會把自己擠掉，等於沒顯示
+    while (box.children.length > TOAST_MAX) ([...box.children].find((t) => t !== el && !t.classList.contains('sticky')) || box.firstElementChild).remove();
     if (!sticky) setTimeout(() => el.remove(), type === 'error' ? 9000 : 4000);
   }
 

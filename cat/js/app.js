@@ -1259,17 +1259,188 @@
       paintRelease(rel);
     } finally { releaseBusy = false; }
   }
-  /** 從雲後台下載發佈的那一版，交給瀏覽器存成一個新文件。要帶項目和密鑰，組外的人拿不到 */
-  async function downloadRelease(version) {
+  // ---- 原地更新 ----
+  // 瀏覽器的「下載」不能覆蓋已有的文件，每更新一次電腦上就多一個帶版本號的文件，舊的還能打開、快捷方式也指著舊的。
+  // 所以改成讓使用者選中正在用的那個工具文件，把新版直接寫進去，重新載入後就是新版，文件名和位置都不變。
+  // 第一次要手動選一下（網頁知道自己的地址，但不能憑它去讀寫文件），選過之後記住，以後點一下就行。
+  //
+  // 幾條不能破的規矩（都是複審時實測出來的教訓）：
+  // 1. 選文件用「打開」窗口，不用「保存」窗口：保存窗口在選定已有文件的那一刻就把它清空了，選錯了文件、或之後寫入失敗，原文件就沒了。
+  // 2. 只往「本來就是這個工具」的文件裡寫：先讀開頭確認，不是就拒絕，一個字都不動它。
+  // 3. 申請寫入許可必須緊跟在使用者的點擊之後（瀏覽器只認幾秒）：所以先要許可、再下載，不能反過來。
+  // 4. 寫進去的必須是比現在新的、完整的那一版；重新載入前要確認手上的修改都存好了；
+  //    重新載入後發現還是舊版，說明寫進的不是正在用的這個文件，要告訴使用者並忘掉那個文件。
+  const TOOL_FILE = 'toolFile', UPDATED_KEY = 'babacat-updated-to';
+  const TOOL_TYPES = [{ description: '霸霸組譯稿台（HTML）', accept: { 'text/html': ['.html', '.htm'] } }];
+  const TOOL_META = /<meta name="babacat-version" content="(\d{1,4}\.\d{1,4})\|(\d{4}-\d{2}-\d{2})">/;
+  /** 一段文件內容是哪一版的工具：{ version, built }；不是工具返回 null */
+  const toolInfo = (bytes) => { const m = TOOL_META.exec(new TextDecoder('utf-8').decode(bytes.slice(0, 8192))); return m ? { version: m[1], built: m[2] } : null; };
+  const headOf = async (handle) => new Uint8Array(await (await handle.getFile()).slice(0, 8192).arrayBuffer());
+  /** 這個頁面自己的文件名（file:// 打開時才有意義） */
+  const ownName = () => { try { const n = decodeURIComponent(location.pathname.split('/').pop() || ''); return /\.html?$/i.test(n) ? n : ''; } catch (e) { return ''; } };
+  /**
+   * 這個頁面自己在電腦上的完整位置，寫成資源管理器裡看到的樣子（file:// 打開時才有）。
+   * 只能寫出來給人看、給人複製：Windows 的選擇窗口可以在文件名一欄貼上完整位置再回車
+   */
+  function ownPath() {
+    if (location.protocol !== 'file:' || !ownName()) return '';
+    let p;
+    try { p = decodeURIComponent(location.pathname); } catch (e) { return ''; }
+    if (/^\/[A-Za-z]:\//.test(p)) return p.slice(1).replace(/\//g, '\\');               // file:///E:/a/b.html → E:\a\b.html
+    if (location.host) return '\\\\' + location.host + p.replace(/\//g, '\\');           // 網絡位置
+    return p;
+  }
+  /** 選擇窗口的起始位置：只能是幾個固定的系統文件夾，或一個已經拿到許可的文件夾；認得準才指定，認不準就不指定 */
+  async function pickStart() {
+    const m = /^[A-Za-z]:\\Users\\[^\\]+\\(?:OneDrive[^\\]*\\)?(Desktop|桌面|Downloads|下載|下载|Documents|文檔|文档)\\/i.exec(ownPath());
+    if (m) return /desktop|桌面/i.test(m[1]) ? 'desktop' : /downloads|下載|下载/i.test(m[1]) ? 'downloads' : 'documents';
+    // 工具就放在存檔文件夾裡的話（裡面有同名的工具文件），從存檔文件夾開始
+    const dir = wd.handle && wd.handle();
+    if (dir && ownName()) {
+      try { if (toolInfo(await headOf(await dir.getFileHandle(ownName())))) return dir; } catch (e) { /* 不在那裡 */ }
+    }
+    return undefined;
+  }
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* 換老辦法 */ }
+    // 模態窗口外面的東西是不能選中的：臨時的輸入框要放在最上面那個打開的窗口裡
+    const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+    const ta = h('textarea', { style: 'position:fixed;left:-9999px;top:0' });
+    ta.value = text;
+    host.append(ta);
+    ta.focus(); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy') && document.activeElement === ta; } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+  /** 這個文件是不是「正在用的這一個」：名字和這個頁面一樣（知道自己名字時），而且裡面的版本和打包日期也和這個頁面一樣 */
+  async function sameAsRunning(handle) {
+    if (ownName() && handle.name !== ownName()) return false;
+    const info = toolInfo(await headOf(handle));
+    return !!info && info.version === BC.config.version && info.built === BC.config.built;
+  }
+  /**
+   * 記住的那個工具文件還能不能直接寫。必須在點擊之後立刻調用（裡面要申請寫入許可）。
+   * 返回 { handle } 可以寫；{ why } 不能寫的原因（'none' 沒記過，'denied' 沒拿到許可，'changed' 已經不是正在用的這一個了）
+   */
+  async function rememberedTool() {
+    let handle;
+    try { handle = await store.get('kv', TOOL_FILE); } catch (e) { return { why: 'none' }; }
+    if (!handle || !handle.createWritable) return { why: 'none' };
+    try { if ((await handle.requestPermission({ mode: 'readwrite' })) !== 'granted') return { why: 'denied' }; }
+    catch (e) { return { why: 'denied' }; }
+    try { return (await sameAsRunning(handle)) ? { handle } : { why: 'changed' }; } catch (e) { return { why: 'changed' }; }
+  }
+  /** 把新版寫進文件。有許可、文件已存在時，瀏覽器是先寫臨時文件、關閉時才替換，寫到一半出錯原文件不變 */
+  async function writeTool(handle, bytes) {
+    const w = await handle.createWritable();
+    try { await w.write(bytes); await w.close(); } catch (e) { try { await w.abort(); } catch (_) { /* 已經關了 */ } throw e; }
+  }
+  /** 取得發佈的那一版，並確認它能用：確實是這個工具、完整、就是提示的那一版、比現在的新 */
+  async function fetchRelease(version) {
     const url = releaseUrl('download');
     if (!url) throw new Error('這份稿件沒有項目和密鑰，無法下載');
     let bytes;
     try { bytes = await fetchBytes(url, 60000); }
     catch (e) { throw new Error('沒能下載新版（' + (/返回 404/.test(errText(e)) ? '雲後台上找不到這一版' : errText(e)) + '）。請稍後再試，或向負責人索取新版文件。'); }
-    // 取回來的要確實是這個工具：服務器出錯時可能回一個別的頁面，不能把它存成工具讓人去打開
-    if (!/<meta name="babacat-version" content="\d{1,4}\.\d{1,4}\|/.test(new TextDecoder('utf-8').decode(bytes.slice(0, 8192)))) throw new Error('下載到的不是工具文件，沒有保存。請稍後再試，或向負責人索取新版文件。');
-    download(bytes, '霸霸組譯稿台' + (version ? '_' + version : '') + '.html', 'text/html');
-    toast('新版已交給瀏覽器保存（下載文件夾，或你在保存窗口裡選的位置）。存好後請關掉這個頁面，改用新的文件；存檔文件夾不變，進度會接著用。');
+    const info = toolInfo(bytes);
+    if (!info) throw new Error('下載到的不是工具文件，沒有保存。請稍後再試，或向負責人索取新版文件。');
+    if (!/<\/html>\s*$/.test(new TextDecoder('utf-8').decode(bytes.slice(-64)))) throw new Error('下載到的工具文件不完整，沒有保存。請稍後再試。');
+    if ((version && info.version !== version) || (toolVersion() && !verLess(toolVersion(), info.version))) throw new Error('下載到的是 ' + info.version + '，不是要更新的那一版，沒有保存。請稍後再試，或向負責人索取新版文件。');
+    return { bytes, version: info.version };
+  }
+  /** 寫好了：記下要更新到哪一版（重新載入後核對），然後提示重新載入 */
+  function updatedDialog(handle, version) {
+    try { sessionStorage.setItem(UPDATED_KEY, version); } catch (e) { /* 記不下來只是少一次核對 */ }
+    const same = !ownName() ? false : handle.name === ownName();
+    const body = h('div', { class: 'form', id: 'tool-updated' }, h('div', null, same ? '點「重新載入」就是新版。' : '新版已寫進「' + handle.name + '」，請關掉這個頁面，改用它。'));
+    const reload = async (close) => {
+      // 重新載入會丟掉還沒存好的東西：先存，確實存好了才載入
+      try { await saveNow(); } catch (e) { console.error(e); }
+      if (S.proj && (pendingSave() || backupFailed || S.disk.error)) {
+        body.append(h('div', { class: 'forced-warn', id: 'tool-unsaved' }, '還有修改沒能保存' + (S.disk.error ? '（' + S.disk.error + '）' : '') + '，先不重新載入。請關掉這個窗口，等上方顯示「已保存」後按 F5。'));
+        return;
+      }
+      close();
+      location.reload();
+    };
+    BC.ui.dialog('已更新到 ' + version, body, same ? [{ text: '重新載入', primary: true, onclick: reload }] : [{ text: '知道了', primary: true, onclick: (close) => close() }]);
+  }
+  /**
+   * 重新載入之後核對：剛才說更新到某一版，現在這個頁面還是舊的，說明新版寫進的不是正在用的這個文件
+   * （比如選了別處一份同名的）。告訴使用者，並忘掉那個文件，下次重新選
+   */
+  async function checkUpdated() {
+    let want = '';
+    try { want = sessionStorage.getItem(UPDATED_KEY) || ''; sessionStorage.removeItem(UPDATED_KEY); } catch (e) { return; }
+    if (!want || !toolVersion() || !verLess(toolVersion(), want)) return;
+    try { await store.del('kv', TOOL_FILE); } catch (e) { console.warn(errText(e)); }
+    BC.ui.dialog('沒有更新成功', h('div', { class: 'form', id: 'tool-wrong-file' },
+      h('div', null, '剛才新版寫進的不是你正在用的這個文件，所以現在還是 ' + toolVersion() + '。'),
+      h('div', { class: 'muted' }, '請再點一次「更新」，選中正在用的這一個' + (ownPath() ? '：' + ownPath() : '') + '。')),
+    [{ text: '知道了', primary: true, onclick: (close) => close() }]);
+  }
+  let updating = false;
+  /** 「更新」按鈕：能原地更新就原地更新，否則交給瀏覽器下載成一個新文件 */
+  async function downloadRelease(version) {
+    if (updating) return;   // 下載要幾秒：連點只算一次
+    updating = true;
+    const btns = [...document.querySelectorAll('#btn-release-get, #btn-forced-get')], texts = btns.map((x) => x.textContent);
+    const busy = (on) => btns.forEach((x, k) => { if (x.isConnected) { x.disabled = on; x.textContent = on ? '下載中…' : texts[k]; } });
+    try {
+      if (!window.showOpenFilePicker) {
+        busy(true);
+        const got = await fetchRelease(version);
+        download(got.bytes, '霸霸組譯稿台_' + got.version + '.html', 'text/html');
+        toast('新版已交給瀏覽器保存（下載文件夾，或你在保存窗口裡選的位置）。存好後請關掉這個頁面，改用新的文件；存檔文件夾不變，進度會接著用。');
+        return;
+      }
+      // 以前選過：趁點擊還新鮮，先把寫入許可要到手，再去下載
+      const known = await rememberedTool();
+      busy(true);
+      const got = await fetchRelease(version);
+      if (known.handle) {
+        try { await writeTool(known.handle, got.bytes); updatedDialog(known.handle, got.version); return; }
+        catch (e) { console.warn('寫不進上次選的工具文件，改為重新選擇', errText(e)); }
+      }
+      await pickTool(got, known.why);
+    } finally { updating = false; busy(false); }
+  }
+  /** 第一次（或上次選的文件用不了了）：說清楚要選哪個，使用者點了再彈出選擇窗口。說明要短（用戶 2026-12-30） */
+  async function pickTool(got, why) {
+    const name = ownName() || '霸霸組譯稿台.html', full = ownPath();
+    const startIn = await pickStart();   // 先算好：按鈕點下去之後要馬上彈選擇窗口，中間不能再等別的
+    const copy = h('button', { type: 'button', class: 'mini', id: 'btn-tool-copy' }, '複製');
+    copy.addEventListener('click', guard(async () => { copy.textContent = (await copyText(full)) ? '已複製' : '複製不了，請手動選'; }));
+    const note = h('div', { class: 'forced-warn', id: 'tool-pick-note', hidden: true });
+    const say = (text) => { note.textContent = text; note.hidden = !text; };
+    if (why === 'denied') say('上次選的工具文件這次沒有拿到寫入許可，請重新選一次。');
+    BC.ui.dialog('更新工具', h('div', { class: 'form', id: 'tool-pick' },
+      h('div', null, '請選中你正在用的工具文件' + (full ? '' : '「' + name + '」') + '；瀏覽器問能不能保存修改時，請點允許。只需要這一次。'),
+      full ? h('div', { class: 'tool-path' }, h('code', null, full), copy) : null,
+      full ? h('div', { class: 'muted' }, '可以把它貼進選擇窗口的文件名一欄。') : null,
+      note),
+    [{ text: '選擇文件並更新', primary: true, onclick: async (close) => {
+      say('');
+      const opts = { id: 'babacat-tool', types: TOOL_TYPES, excludeAcceptAllOption: true, multiple: false };
+      if (startIn) opts.startIn = startIn;
+      let handle;
+      try { [handle] = await window.showOpenFilePicker(opts); }
+      catch (e) { if (e && e.name === 'AbortError') return; throw e; }   // 在選擇窗口裡點了取消：留在這個對話框
+      // 只往本來就是這個工具的文件裡寫；不是的話一個字都不動它
+      let info = null;
+      try { info = toolInfo(await headOf(handle)); } catch (e) { info = null; }
+      if (!info) { say('「' + handle.name + '」不是譯稿台的工具文件，沒有改動它。請重新選。'); return; }
+      let allowed = false;
+      try { allowed = (await handle.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { allowed = false; }
+      if (!allowed) { say('沒有拿到寫入「' + handle.name + '」的許可，沒有改動它。請再點一次，並在瀏覽器詢問時點允許。'); return; }
+      try { await writeTool(handle, got.bytes); }
+      catch (e) { say('沒能寫進「' + handle.name + '」（' + errText(e) + '），原來的文件沒有變。請關掉正佔用它的程序後再試。'); return; }
+      try { await store.put('kv', handle, TOOL_FILE); } catch (e) { console.warn('沒能記住工具文件的位置', errText(e)); }
+      close();
+      updatedDialog(handle, got.version);
+    } }]);
   }
   function paintRelease(rel) {
     const bar = document.getElementById('release-bar');
@@ -1278,7 +1449,7 @@
     if (bar.hidden) return;
     bar.append(h('b', null, '工具有新版 ' + rel.version + (rel.date ? '（' + rel.date + '）' : '')),
       rel.notes ? h('span', { class: 'rb-notes', title: rel.notes }, rel.notes) : null,
-      h('button', { type: 'button', class: 'mini', id: 'btn-release-get', onclick: guard(() => downloadRelease(rel.version)) }, '下載新版'),
+      h('button', { type: 'button', class: 'mini', id: 'btn-release-get', onclick: guard(() => downloadRelease(rel.version)) }, '更新'),
       h('button', { type: 'button', class: 'x', title: '先不更新（下次打開還會提示）', onclick: () => { releaseSeen = rel.version; bar.hidden = true; } }, '×'));
   }
   /**
@@ -1290,7 +1461,7 @@
     if (forcedDlg) return;
     const body = h('div', { class: 'dlg-body' });
     const retry = h('button', { type: 'button', id: 'btn-forced-save' }, '重試保存');
-    const get = h('button', { type: 'button', class: 'primary', id: 'btn-forced-get', onclick: guard(() => downloadRelease(latest)) }, '下載新版' + (latest ? ' ' + latest : ''));
+    const get = h('button', { type: 'button', class: 'primary', id: 'btn-forced-get', onclick: guard(() => downloadRelease(latest)) }, '更新' + (latest ? '到 ' + latest : ''));
     forcedDlg = h('dialog', { class: 'dlg forced', id: 'forced-update' }, h('div', { class: 'dlg-head' }, h('b', null, '需要更新工具')), body, h('div', { class: 'dlg-foot' }, retry, get));
     forcedDlg.addEventListener('cancel', (ev) => ev.preventDefault());
     // 連按 Esc 時瀏覽器會直接關掉對話框：關掉就立刻再打開
@@ -1654,6 +1825,7 @@
     // 「上次的稿件」先看這個標籤頁自己開過的那一份（刷新後回到自己的稿件）；全新的標籤頁才看整個瀏覽器最後打開的那一份。
     // 以前只看後者：兩個標籤頁各開一份時，刷新其中一個，它會去搶另一個標籤頁正開著的稿件，被鎖攔下並報錯。
     // 要自動打開的那一份正被別的標籤頁開著時，安靜地停在首頁——使用者並沒有要求打開它，不該報錯
+    checkUpdated().catch((e) => console.error('核對更新結果時出錯', e));
     const usable = async (id) => !!id && !!(await store.get('projects', id)) && !!(await store.get('kv', 'fileHandle:' + id));
     let mine = '';
     try { mine = sessionStorage.getItem(TAB_PROJ) || ''; } catch (e) { mine = ''; }
@@ -1666,7 +1838,7 @@
 
   BC.app = {
     S, boot, openProject, openFromFile, openFromHandle, moveIntoWorkDir, listDrafts, ensureWorkDir, afterWorkDir, changeWorkDir, paintWelcome, lockProject, saveNow, saveAllRows, saveProject, reloadTm, refreshChecks, applyFilter, updateBar,
-    updateNow, updateFromWorkbook, remote, jumpTo, STAGE_NAME, checkRelease, exportWeekly, contentHash, syncDisk,
+    updateNow, updateFromWorkbook, remote, jumpTo, STAGE_NAME, checkRelease, exportWeekly, contentHash, syncDisk, downloadRelease, checkUpdated,
     exportXlsx, exportTmx, accessDenied, stageBadge, restoreSnapshot, snapshot, countInZh, replaceInZh, mineAdd, mineUpdate, mineRemove,
   };
   document.addEventListener('DOMContentLoaded', guard(boot));
