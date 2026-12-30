@@ -251,11 +251,20 @@ function createProjectCard(projectId, project) {
                     <p><strong>項目 ID：</strong>${escapeHtml(projectId)}</p>
                 </div>
                 ${tagsHtml}
-                <div class="project-actions">
-                    <a href="${projectUrl}" class="project-link" target="_blank" onclick="event.stopPropagation()">打開項目</a>
-                    <button type="button" class="copy-link-btn" data-url="${escapeHtml(projectUrl)}" onclick="copyProjectLink(event)">複製鏈接</button>
-                    ${shareHtml}
-                    <button type="button" class="copy-link-btn" data-id="${escapeAttr(projectId)}" onclick="openMyTerms(event)">打開自定義術語${project.myTermCount ? `（${Number(project.myTermCount)}）` : ''}</button>
+                <!-- 按鈕分兩組：檢查網站用的、譯稿台（本機翻譯工具）用的。每組一行，組內等寬 -->
+                <div class="project-actions-group">
+                    <span class="pa-label">檢查網站</span>
+                    <div class="project-actions">
+                        <a href="${projectUrl}" class="project-link" target="_blank" onclick="event.stopPropagation()">打開項目</a>
+                        <button type="button" class="copy-link-btn" data-url="${escapeHtml(projectUrl)}" onclick="copyProjectLink(event)">複製鏈接</button>
+                    </div>
+                </div>
+                <div class="project-actions-group">
+                    <span class="pa-label">譯稿台</span>
+                    <div class="project-actions">
+                        ${shareHtml}
+                        <button type="button" class="copy-link-btn" data-id="${escapeAttr(projectId)}" onclick="openMyTerms(event)">自定義術語${project.myTermCount ? `（${Number(project.myTermCount)}）` : ''}</button>
+                    </div>
                 </div>
             </div>
         </div>

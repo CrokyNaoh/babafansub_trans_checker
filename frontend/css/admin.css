@@ -354,8 +354,13 @@
 .mt-foot { padding: 10px 16px; border-top: 1px solid #e3e3ea; color: #666; font-size: 13px; }
 
 /* 項目卡片上的按鈕多了一個：放不下時整個按鈕換行，不要把字擠成一個字一行 */
-.project-actions { flex-wrap: wrap; }
 .project-actions .copy-link-btn, .project-actions .project-link { white-space: nowrap; }
+/* 卡片上的按鈕分兩組（檢查網站／譯稿台），每組一行：左邊小標題，右邊兩個等寬的按鈕 */
+/* 卡片窄的時候右邊放不下兩個按鈕：這時按鈕整行折到小標題下面，不把字截掉 */
+.project-actions-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; }
+.project-actions-group .pa-label { flex: none; width: 4.2em; font-size: 12px; color: #666; text-shadow: 0 0 3px rgba(255, 255, 255, 0.8); }
+.project-actions-group .project-actions { flex: 1 1 250px; min-width: 0; margin-top: 0; display: grid; grid-template-columns: 1fr 1fr; }
+.project-actions-group .project-link, .project-actions-group .copy-link-btn { min-width: 0; padding: 8px 6px; box-sizing: border-box; text-align: center; overflow: hidden; text-overflow: ellipsis; }
 
 /* ===== 本機翻譯工具的版本 ===== */
 

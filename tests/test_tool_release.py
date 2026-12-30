@@ -156,3 +156,17 @@ def test_version_key():
     assert tool_release.version_key('2.0') > tool_release.version_key('1.99')
     for bad in ('', '1', '1.0.0', 'a.b', '1.', None, 10):
         assert tool_release.version_key(bad) is None
+
+
+def test_republish_same_version_with_new_content(client, tmp_path):
+    """還沒發給組員時改了內容、版本號不加：可以用新的這一份換掉已發佈的"""
+    put_pending(tmp_path, tool_html('1.0'))
+    assert patch(client, toolRelease='publish', version='1.0').status_code == 200
+    put_pending(tmp_path, tool_html('1.0', notes='改過內容'))
+    info = client.get('/api/projects').get_json()['toolRelease']
+    assert info['pending']['version'] == info['published']['version'] == '1.0' and info['pending']['sha'] != info['published']['sha']
+    assert client.get(base() + '/download').data == tool_html('1.0')          # 沒確認之前仍是舊的那一份
+    assert patch(client, toolRelease='publish', version='1.0').status_code == 200
+    assert client.get(base() + '/download').data == tool_html('1.0', notes='改過內容')
+    after = client.get('/api/projects').get_json()['toolRelease']
+    assert after['pending']['sha'] == after['published']['sha']

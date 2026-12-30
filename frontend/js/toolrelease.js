@@ -44,9 +44,17 @@ function renderToolRelease(release) {
             updateToolRelease(btn, 'publish', pending.version, `已發佈 ${pending.version}`, pending.sha);
         });
         box.append(wait, btn);
-    } else if (pending && published && pending.version === published.version && pending.date !== published.date) {
-        // 版本號沒加、但文件重新打包過：組員看不出有更新，提醒一下
-        box.append(el('span', 'stats-text tool-pending', `部署上來的 ${toolVersionText(pending)} 和已發佈的版本號相同，不會發佈；要讓組員更新請先加版本號`));
+    } else if (pending && published && pending.version === published.version && pending.sha !== published.sha) {
+        // 版本號沒加、但文件重新打包過：可以用新的這一份換掉已發佈的。
+        // 只適合還沒發給組員的時候：已經拿到這一版的人不會收到提示，手裡的和這裡的會不一樣
+        const wait = el('span', 'stats-text tool-pending', `部署上來的 ${toolVersionText(pending)} 內容有更新${mark(pending)}`);
+        const btn = el('button', 'admin-btn tool-publish-btn', `重新發佈 ${pending.version}`);
+        btn.type = 'button';
+        btn.addEventListener('click', () => {
+            if (!confirm(`用部署上來的這一份換掉已發佈的 ${pending.version}？\n\n版本號沒有變：已經拿到 ${pending.version} 的人不會收到更新提示。如果這一版已經發給組員，請取消，改為加版本號後再發佈。`)) return;
+            updateToolRelease(btn, 'publish', pending.version, `已重新發佈 ${pending.version}`, pending.sha);
+        });
+        box.append(wait, btn);
     }
 
     // 最低可用版本：比它舊的工具必須更新才能繼續用。平時留空

@@ -14,6 +14,7 @@
 <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
 <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></symbol>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-weekly" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5zM14 3.5v4h4M9.5 12h5M9.5 15.5h5"/></symbol>
 <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></symbol>
 <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/></symbol>
 <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5M12 6.5c2-1.5 5-2 8.5-1.5v13c-3.5-.5-6.5 0-8.5 1.5M12 6.5v13"/></symbol>
@@ -32,8 +33,8 @@
   <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
   <button id="btn-projects" class="proj" title="切換或管理稿件"><span id="proj-name">霸霸組譯稿台</span><span id="stage-badge" class="badge" hidden></span><i class="caret"></i></button>
   <span class="only-proj tools">
-    <button id="btn-export" class="tb" title="把譯文寫進一份新的 Excel（原文件不變）"><svg class="i"><use href="#i-export"/></svg>導出</button>
-    <button id="btn-weekly" class="tb" title="導出一份只有自己這部分的表格（file、標籤、原文、各階段的譯文），交週報用"><svg class="i"><use href="#i-export"/></svg>導出週報</button>
+    <button id="btn-export" class="tb" title="交稿：譯文填回派發的表格，另存新文件"><svg class="i"><use href="#i-export"/></svg>導出</button>
+    <button id="btn-weekly" class="tb" title="週報：只含自己這部分的原文和譯文"><svg class="i"><use href="#i-weekly"/></svg>導出週報</button>
     <button id="btn-find" class="tb" title="查找和替換（Ctrl+F）"><svg class="i"><use href="#i-find"/></svg>查找替換</button>
     <button id="btn-dicts" class="tb"><svg class="i"><use href="#i-book"/></svg>詞庫</button>
     <button id="btn-tm" class="tb"><svg class="i"><use href="#i-db"/></svg>記憶庫</button>

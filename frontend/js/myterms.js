@@ -31,7 +31,7 @@ async function myTermsRequest(url, options) {
     return data;
 }
 
-/** 點項目卡片上的「打開自定義術語」 */
+/** 點項目卡片上的「自定義術語」 */
 async function openMyTerms(event) {
     event.stopPropagation();
     const project = event.currentTarget.dataset.id;
@@ -57,7 +57,7 @@ async function openMyTerms(event) {
 /** 項目卡片按鈕上的條數跟著改，不重新加載整個列表（那樣背後的頁面會跳回頂部） */
 function updateMyTermsButton(project, count) {
     for (const btn of document.querySelectorAll('.project-actions button[onclick^="openMyTerms"]')) {
-        if (btn.dataset.id === project) btn.textContent = `打開自定義術語${count ? `（${count}）` : ''}`;
+        if (btn.dataset.id === project) btn.textContent = `自定義術語${count ? `（${count}）` : ''}`;
     }
 }
 
