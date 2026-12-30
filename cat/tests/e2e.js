@@ -1927,6 +1927,25 @@ const log = (...a) => console.log('·', ...a);
     } catch (e) { log('六萬行時的內存', '讀不到：' + e.message); }
     await page.evaluate(() => { const A = BC.app.S; A.rows = window.__keepRows; delete window.__keepRows; BC.grid.mount(A); });
   }
+  // ---------- 週報裡的「【待統一】」：抄作業的行還沒有譯文時寫上，每個空著的譯文列都寫 ----------
+  {
+    const f = await mk('weekcopy.xlsx', [
+      ['f', '紅色', '', '回看去抄作業', '一行目', '', '', '', ''],                         // 標記在重複標記列，沒翻
+      ['f', '紅色', '', '', '二行目', '', '', '', '回看階段請去統一表抄作業'],             // 標記在備註列，稍後解鎖自己翻
+      ['f', '紅色', '', '', '三行目', '初翻稿', '', '', ''],                               // 普通的行，有初翻
+      ['f', '紅色', '', '', '四行目', '', '', '', ''],                                     // 普通的行，沒翻：留空，不寫待統一
+    ]);
+    await importFile(f, '校對');
+    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => r.lock)), [true, true, false, false], '抄作業的行在校對階段自動鎖上');
+    await S(() => { const r = BC.app.S.rows[1]; BC.grid.toggleLock(r); BC.grid.setZh(r, '自己翻了'); });
+    const w = await weekly('weekly_copy.xlsx');
+    assert.deepEqual([...w.rows.values()].map((c) => c.slice(2)), [['原文', '初翻', '校對'], ['一行目', '【待統一】', '【待統一】'], ['二行目', '【待統一】', '自己翻了'], ['三行目', '初翻稿', '初翻稿'], ['四行目']]);
+    // 只寫在週報裡：稿件本身、交稿的表格都不能出現這幾個字
+    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => r.zh)), ['', '自己翻了', '初翻稿', '']);
+    const out = await exportTo('weekcopy_out.xlsx');
+    assert.ok(![...out.values()].some((c) => c.some((v) => String(v || '').includes('待統一'))), '正常導出的表格裡不能有「待統一」');
+    log('週報待統一', '抄作業空行每個譯文列都寫；解鎖自己翻的照實導出；稿件和交稿表格不受影響');
+  }
   // ---------- 工具本身的新版本：提示、下載、過舊必須更新 ----------
   {
     const ver = await page.evaluate(() => BC.config.version);
@@ -1978,9 +1997,10 @@ const log = (...a) => console.log('·', ...a);
     assert.equal(await page.$$eval('#forced-update', (e) => e.length), 0);
     // 比最低可用版本還舊：關不掉的窗口，表格不能再改
     // 正在一個格子裡打字、還沒離開：彈窗之前這些字要先寫進進度文件，寫好了才說「已保存」
-    await page.click('#grid .row:not([hidden]) textarea');
+    await page.click('#grid .row:not([hidden]) textarea:not([readonly])');   // 要挑一個沒鎖的格子
     await page.keyboard.press('End');
     await page.keyboard.insertText('強更前打的字');
+    assert.ok(await page.evaluate(() => document.activeElement.value.includes('強更前打的字')), '字要真的打進了格子');
     const diskText = () => page.evaluate(async () => (await (await BC.app.S.disk.handle.getFile()).text()));
     assert.ok(!(await diskText()).includes('強更前打的字'), '還沒離開格子，文件裡此時不該有');
     publish({ latest: next, date: '2027-01-02', notes: '', min: next });

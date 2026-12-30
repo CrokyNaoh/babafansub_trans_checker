@@ -1287,7 +1287,7 @@
 
   /**
    * 導出週報：一份乾淨的表格，只有自己這部分的行（稿件裡本來就只有自己顏色的行）。
-   * 列是 file、標籤、原文，後面是各階段的譯文：初翻階段 1 列，校對 2 列，回看 3 列。沒翻的行留空。
+   * 列是 file、標籤、原文，後面是各階段的譯文：初翻階段 1 列，校對 2 列，回看 3 列。沒翻的行留空（抄作業的行寫「【待統一】」）。
    * 週報會交給組外的人，所以不帶行號、備註、重複標記、顏色，也沒有公式和 info 頁簽（用戶 2026-12-30 定的）。
    * 統一階段沒有週報。
    */
@@ -1303,7 +1303,14 @@
       : stage === 'proof' ? [['初翻', (r) => r.v1 || r.zh0], ['校對', (r) => r.zh]]
         : [['初翻', (r) => r.v1], ['校對', (r) => r.v2 || r.zh0], ['回看', (r) => r.zh]];
     const table = [['file', '標籤', '原文'].concat(cols.map((c) => c[0]))];
-    for (const row of S.rows) table.push([row.file, row.tag, row.ja].concat(cols.map((c) => c[1](row) || '')));
+    // 抄作業的行（標了「回看去抄作業」）還沒有譯文時，週報裡寫「【待統一】」，看的人才知道這不是漏翻（用戶 2026-12-30 定的）：
+    // 每個階段都這樣，每一個空著的譯文列都寫；只看有沒有標記和格子空不空，不看鎖沒鎖。譯者解鎖後自己翻了的照實導出。
+    // 只寫在週報文件裡，稿件和交稿的表格不受影響
+    const PENDING = '【待統一】';
+    for (const row of S.rows) {
+      const blank = BC.dicts.rowMark(row).kind === 'copy' ? PENDING : '';
+      table.push([row.file, row.tag, row.ja].concat(cols.map((c) => c[1](row) || blank)));
+    }
     const out = await X.build(table, '週報', [14, 12, 46].concat(cols.map(() => 46)));
     const name = [baseName(), proj.color || '', STAGE_NAME[stage], '週報', new Date().toISOString().slice(0, 10)].filter(Boolean).join('_') + '.xlsx';
     download(out, wd.safeName ? wd.safeName(name) : name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
