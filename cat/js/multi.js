@@ -6,7 +6,9 @@
   let S = null, gridEl = null, undoBtn = null, redoBtn = null;
   let sel = null;          // 選中的範圍 { a, b }：S.rows 的下標，a 是起點。中間被篩選藏起來的行不算
   let marked = [];         // 目前標著選中樣式的行
-  let dragging = false;    // 正按著鼠標在行號列上拖
+  let press = null;        // 鼠標在譯文格或行號上按下還沒松開：{ row, x, y }。拖到別的行就變成選多行
+  let dragging = false;    // 正按著鼠標拖著選行
+  let scrollTimer = 0;     // 拖到表格邊緣時自動滾動
   let batch = null;        // 最近一次多行粘貼 { items: [{ row, before, after }], done }：done=true 可以整批撤銷，false 可以整批重做
   let forcedType = '';     // 正由按鈕執行撤銷或重做時是 historyUndo / historyRedo（見 forced）
   let forcedTa = null;     // 這次按鈕撤銷、重做應該落在哪個輸入框上
@@ -86,7 +88,7 @@
   }
 
   /** 表格被鎖住（進度文件有問題、正在還原或替換）時不能改譯文，和查找替換一樣 */
-  const blocked = () => { const work = document.getElementById('work'); return !S || !S.rows || !S.proj || !!(work && work.inert) || !!document.querySelector('dialog[open]'); };
+  const blocked = () => !S || !S.rows || !S.proj || BC.ui.tableLocked() || !!document.querySelector('dialog[open]');
 
   // ---------- 選中多行 ----------
   const shown = (row) => !row.el.hidden;
@@ -117,7 +119,7 @@
   function onMouseDown(ev) {
     if (!S || !S.rows || ev.button !== 0) return;
     const row = rowOfEl(ev.target);
-    if (!row) { if (ev.target !== gridEl && !(ev.target.closest && ev.target.closest('#bar .hist'))) clearSel(); return; }   // 拖表格的滾動條、點撤銷按鈕不取消選中
+    if (!row) { if (ev.target !== gridEl && !(ev.target.closest && ev.target.closest('#bar .steps'))) clearSel(); return; }   // 拖表格的滾動條、點撤銷按鈕不取消選中
     // 按住 Shift 點另一行：從目前這一行（或已選範圍的起點）選到點的那一行。光標留在原來的格子裡，不挪過去
     const from = sel ? S.rows[sel.a] : S.active;
     if (ev.shiftKey && from && from !== row) {
@@ -129,19 +131,58 @@
     }
     if (ev.shiftKey) return;   // 在同一格裡按住 Shift 點：是選這一格裡的字
     clearSel();
-    // 在行號上按下：可以往上或往下拖著選
-    if (ev.target.closest('.c-no')) { dragging = true; sel = { a: row.i, b: row.i }; }
+    // 在譯文格或行號上按下：之後拖到別的行就是選多行（和 Excel 一樣）。原文格不算，那裡拖是選原文的字
+    if (ev.target.closest('.c-zh, .c-no')) press = { row, x: ev.clientX, y: ev.clientY };
   }
-  function onMouseOver(ev) {
-    if (!dragging || !sel) return;
-    const row = rowOfEl(ev.target);
-    if (row && row.i !== sel.b) { setSel(sel.a, row.i); const s = window.getSelection(); if (s) s.removeAllRanges(); }
+  const SLACK = 6;         // 要越過行線這麼多像素才算拖到了別的行：在只有一行字的格子裡選字，手稍微滑一下不算
+  const EDGE = 28;         // 離表格上下邊這麼近就開始自動滾動
+  /** 鼠標位置上的那一行（超出表格上下邊時取邊上的那一行） */
+  function rowAt(x, y) {
+    const box = gridEl.getBoundingClientRect();
+    const el = document.elementFromPoint(Math.max(box.left + 2, Math.min(x, box.right - 20)), Math.max(box.top + 2, Math.min(y, box.bottom - 2)));
+    return rowOfEl(el);
   }
-  function onMouseUp() {
-    if (!dragging) return;
-    dragging = false;
-    if (sel && sel.a === sel.b) clearSel();   // 只是點了一下行號，不算選中
+  /** 拖著選行的時候，按下的那一格裡不留選中的字（瀏覽器會一直照鼠標位置去選） */
+  function dropTextSel() {
+    const ta = document.activeElement;
+    if (ta instanceof HTMLTextAreaElement && ta.selectionStart !== ta.selectionEnd) ta.setSelectionRange(ta.selectionEnd, ta.selectionEnd);
+    const range = window.getSelection();
+    if (range && !range.isCollapsed) range.removeAllRanges();
   }
+  function dragTo(x, y) {
+    const row = rowAt(x, y);
+    if (row && (!sel || row.i !== sel.b)) setSel(press.row.i, row.i);
+    dropTextSel();
+  }
+  function onMouseMove(ev) {
+    if (!press) return;
+    if (!(ev.buttons & 1)) { endDrag(); return; }   // 在窗口外面松開了鼠標
+    press.x = ev.clientX; press.y = ev.clientY;
+    if (!dragging) {
+      const box = press.row.el.getBoundingClientRect();
+      if (ev.clientY > box.top - SLACK && ev.clientY < box.bottom + SLACK) return;   // 還在按下的那一行裡：是選這一格的字
+      const row = rowAt(ev.clientX, ev.clientY);
+      if (!row || row === press.row) return;
+      dragging = true;
+      BC.pick.close();
+    }
+    ev.preventDefault();
+    dragTo(ev.clientX, ev.clientY);
+    // 拖到表格的上下邊：自動滾動，越靠外滾得越快；松開或拖回來就停
+    const box = gridEl.getBoundingClientRect();
+    const over = ev.clientY < box.top + EDGE ? ev.clientY - (box.top + EDGE) : ev.clientY > box.bottom - EDGE ? ev.clientY - (box.bottom - EDGE) : 0;
+    stopScroll();
+    if (over) scrollTimer = setInterval(() => { gridEl.scrollTop += Math.max(-40, Math.min(40, over)); dragTo(press.x, press.y); }, 40);
+  }
+  function stopScroll() { clearInterval(scrollTimer); scrollTimer = 0; }
+  function endDrag() {
+    stopScroll();
+    const was = dragging;
+    press = null; dragging = false;
+    if (was) dropTextSel();
+    if (sel && sel.a === sel.b) clearSel();   // 拖出去又拖回了原來那一行：不算選中
+  }
+  function onMouseUp() { if (press) endDrag(); }
 
   // ---------- 複製 ----------
   const inOtherBox = (t) => !!(t && t.closest && t.closest('input, textarea, select, [contenteditable]') && !t.closest('#grid'));
@@ -191,7 +232,7 @@
       if (locked) lines.push('其中 ' + locked + ' 行是鎖定的，也會被改寫。');
       if (gap) lines.push('這一段的行號不連續（' + gap + '），請確認沒有貼錯位。');
       const locks = items.map((x) => !!x.row.lock);
-      if (!(await confirm('貼入多行譯文', lines, '貼入'))) return;
+      if (!(await confirmDialog('貼入多行譯文', lines, '貼入'))) return;
       // 等使用者確認的這段時間裡稿件可能變了（進度文件被別處改過而重新載入等）：核對每一行還是原來那一行、內容和鎖定都沒變，
       // 免得照舊內容記下「貼之前的樣子」，或寫到已經換掉的行上
       if (blocked() || items.some((x, k) => S.rows[x.row.i] !== x.row || x.row.zh !== x.before || !!x.row.lock !== locks[k])) { BC.ui.toast('稿件剛才變了，請再貼一次。', 'error'); return; }
@@ -202,7 +243,7 @@
     sync();
     BC.ui.toast('已貼入 ' + items.length + ' 行，按 Ctrl+Z 或上方的撤銷可以整批撤回。' + tail);
   }
-  function confirm(title, lines, yes) {
+  function confirmDialog(title, lines, yes) {
     return new Promise((resolve) => {
       let answered = false;
       const done = (value, close) => { answered = true; close(); resolve(value); };
@@ -236,10 +277,10 @@
     if (!row || row.lock) return;
     const ta = row.ta, before = ta.value;
     if (undo) {
-      if (before === row.startValue) { BC.ui.toast('這一格沒有可以撤銷的修改了。要找回以前的譯文，用右側的「歷史版本」'); return; }
+      if (!BC.grid.canUndo(row)) { BC.grid.noUndoToast(); return; }
       row.undone = (row.undone || 0) + 1;
     } else {
-      if (!(row.undone > 0)) return;
+      if (!BC.grid.canRedo(row)) return;
       row.undone--;
     }
     // 瀏覽器的撤銷紀錄是整頁共用的，而且由程序發起的撤銷攔不住（鍵盤的 Ctrl+Z 可以攔，見 grid.js）：
@@ -254,7 +295,7 @@
     if (ta.value === before) {
       row.undone = Math.max(0, row.undone + (undo ? -1 : 1));   // 這一格沒有可做的那一步：數字退回去
       if (document.activeElement !== ta) ta.focus();
-      if (undo) BC.ui.toast('這一格沒有可以撤銷的修改了。要找回以前的譯文，用右側的「歷史版本」');
+      if (undo) BC.grid.noUndoToast();
     }
     sync();
   }
@@ -266,8 +307,8 @@
   function sync() {
     if (!undoBtn) return;
     const row = focusedRow();
-    undoBtn.disabled = !((batch && batch.done) || (row && !row.lock && row.ta.value !== row.startValue));
-    redoBtn.disabled = !((batch && !batch.done) || (row && !row.lock && row.undone > 0));
+    undoBtn.disabled = !((batch && batch.done) || (row && !row.lock && BC.grid.canUndo(row)));
+    redoBtn.disabled = !((batch && !batch.done) || (row && !row.lock && BC.grid.canRedo(row)));
   }
 
   /** 表格裡有了別的修改：剛貼入的那一批不能再整批撤銷，選中的範圍也取消 */
@@ -293,9 +334,8 @@
   }
 
   /** 換了稿件，或篩選變了：選中的範圍作廢（裡面的行可能已經看不到）；換稿件時剛貼入的那一批也作廢 */
-  function reset(state, keepBatch) {
-    if (state) S = state;
-    sel = null; marked = []; dragging = false;
+  function reset(keepBatch) {
+    sel = null; marked = []; dragging = false; press = null; stopScroll();
     if (!keepBatch) batch = null;
     if (S && S.rows) for (const row of S.rows) if (row.el) row.el.classList.remove('sel');
     sync();
@@ -308,9 +348,10 @@
     redoBtn = document.getElementById('btn-redo');
     // 比表格自己的處理先拿到鼠標按下：按住 Shift 點另一行時要攔住，光標不能挪過去
     window.addEventListener('mousedown', onMouseDown, true);
-    gridEl.addEventListener('mouseover', onMouseOver);
+    window.addEventListener('mousemove', onMouseMove, true);
     gridEl.addEventListener('focusin', onFocusIn);
     window.addEventListener('mouseup', onMouseUp, true);
+    window.addEventListener('blur', onMouseUp);   // 拖到一半切去別的窗口：松開鼠標的通知不一定回得來，這裡收尾，免得自動滾動停不下來
     document.addEventListener('copy', onCopy, true);
     document.addEventListener('paste', onPaste, true);
     document.addEventListener('keydown', onDocKey);
@@ -321,5 +362,5 @@
     sync();
   }
 
-  BC.multi = { init, reset, sync, touched, onKey, forced, stray, picked, toPlain, toHtml, parsePlain, cellsFrom };
+  BC.multi = { init, reset, sync, touched, onKey, forced, stray, toPlain, toHtml, parsePlain, cellsFrom };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

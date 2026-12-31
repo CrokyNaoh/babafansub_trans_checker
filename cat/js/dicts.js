@@ -1,4 +1,4 @@
-// 詞庫與記憶庫的解析：術語表（xlsx）、TMX、列自動辨識。
+// 詞庫與記憶庫的解析（術語、TMX、列自動辨識），以及派發表格的約定：info 頁簽、派發標記、表格名。
 (function (BC) {
   'use strict';
   const X = BC.xlsx;
@@ -129,7 +129,7 @@
   // ---------- 派發表格裡的 info 頁簽 ----------
   // 工具本身不帶任何項目設置和詞庫。info 頁簽（兩列：名稱、內容）說明「這份稿件屬於哪個項目」：
   // 項目、密鑰。工具拿這兩樣去雲後台獲取該項目的標籤和術語。
-  // 跟著文件走的檢查規則也寫在這裡，都可以不寫：單行字數上限、單格字數上限、行數是否要和原文一致。
+  // 跟著文件走的檢查規則也寫在這裡（行都要有，值可以空著）：單行字數上限、單格字數上限、行數是否要和原文一致。
   /** 容許寫成「75字」或全角數字；讀不出數字就是不限 */
   const toNumber = (v) => {
     const digits = v.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0)).match(/\d+/);
@@ -177,12 +177,11 @@
    * 讀出表格的結構：info 頁簽的設置，以及哪些頁簽是待翻譯的。
    * 表格裡只認兩種頁簽：info，和表頭符合標準（有「日本語原文」「繁中翻譯」這類列名）的待翻譯頁簽。
    * 其他頁簽（可能是誤加的、格式不符合標準的）一律不處理。
-   * 返回 { hasInfo, info, warnings, sheets: [{ idx, name, rows }], ignored: [頁簽名] }
+   * 返回 { hasInfo, info, sheets: [{ idx, name, rows }], ignored: [頁簽名] }
    */
   async function loadWorkbookConfig(wb) {
     const at = wb.sheets.findIndex((s) => s.name.trim().toLowerCase() === 'info');
     const info = parseInfo(at >= 0 ? await X.readSheet(wb, at) : []);
-    const warnings = [];
     const sheets = [], ignored = [];
     for (let idx = 0; idx < wb.sheets.length; idx++) {
       if (idx === at) continue;
@@ -192,7 +191,7 @@
       if (cols && cols.named) sheets.push({ idx, name: sheet.name, rows });
       else ignored.push(sheet.name);
     }
-    return { hasInfo: at >= 0, info, warnings, sheets, ignored };
+    return { hasInfo: at >= 0, info, sheets, ignored };
   }
 
   /**
@@ -213,5 +212,5 @@
     return name.trim() || base;
   }
 
-  BC.dicts = { tableName, rowMark, withMark, isFixedTag, MARK_TITLE, detectCols, parseTermRows, parseTermFile, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig, INFO_ROWS };
+  BC.dicts = { tableName, rowMark, withMark, isFixedTag, MARK_TITLE, detectCols, parseTermRows, parseTermFile, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

@@ -34,7 +34,7 @@
 <header id="bar">
   <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
   <button id="btn-projects" class="proj" title="切換或管理稿件"><span id="proj-name">霸霸譯稿台</span><span id="stage-badge" class="badge" hidden></span><i class="caret"></i></button>
-  <span class="only-proj hist">
+  <span class="only-proj steps">
     <button id="btn-undo" class="tb" title="撤銷（Ctrl+Z）" aria-label="撤銷" disabled><svg class="i"><use href="#i-undo"/></svg></button>
     <button id="btn-redo" class="tb" title="前進（Ctrl+Y）" aria-label="前進" disabled><svg class="i"><use href="#i-redo"/></svg></button>
   </span>
@@ -47,9 +47,8 @@
     <button id="btn-ref" class="tb"><svg class="i"><use href="#i-ref"/></svg>參考譯文</button>
   </span>
   <span class="spacer"></span>
-  <span class="only-proj group">
-    <!-- 這兩個下拉在打開稿件後會挪到表頭：標籤列和狀態列的表頭上，像 Excel 那樣在列頭篩選 -->
-    <span id="filter-home" hidden><select id="speaker" aria-label="只看某個標籤"></select>
+  <!-- 這兩個下拉在打開稿件後會挪到表頭：標籤列和狀態列的表頭上，像 Excel 那樣在列頭篩選 -->
+  <span hidden><select id="speaker" aria-label="只看某個標籤"></select>
     <select id="filter" aria-label="按狀態篩選">
       <option value="all">全部</option>
       <option value="todo">未翻譯</option>
@@ -74,7 +73,6 @@
       <option value="unifyChanged" hidden>統一改過的行</option>
       <option value="affected" hidden>術語有變動</option>
     </select></span>
-  </span>
   <button id="btn-theme" class="tb" title="切換外觀"><svg class="i"><use href="#i-theme"/></svg></button>
   <button id="btn-help" class="tb" title="使用說明和快捷鍵"><svg class="i"><use href="#i-help"/></svg></button>
 </header>
@@ -83,7 +81,7 @@
   <div id="meter"><div id="meter-fill"></div></div>
   <span id="progress"></span>
   <span id="shown"></span>
-  <!-- 跳轉都收在這裡：按行號，或跳到下一處未翻譯／抄作業／貼答案 -->
+  <!-- 跳轉都收在這裡：按行號，或跳到下一處未翻譯／未看／抄作業／貼答案 -->
   <span id="jump"><b>跳到</b>
     <span class="jump-row"><button id="btn-goto" class="mini" title="跳到指定的行（Ctrl+G）">行號…</button>
       <span id="goto-pop" hidden>跳到第 <input id="goto-row" type="text" inputmode="numeric" autocomplete="off" aria-label="行號"> 行　<kbd>Enter</kbd></span></span>

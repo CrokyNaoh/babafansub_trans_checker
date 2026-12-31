@@ -73,12 +73,11 @@
     row.jr = ck.checkJa(row.ja, row.zh, S.C, S.T);
     row.fmt = ck.checkFormat(row.ja, row.zh, { limit: S.proj.limit, lineLimit: S.proj.lineLimit, sameLines: S.proj.sameLines });
     row.codeErr = ck.checkCodes(row.ja, row.zh);
-    row.zk = ck.sameKey(row.zh); row.zkOf = row.zh;   // 比「譯文是否一致」用的清理後的譯文，算一次存著
     // 校對、回看階段：和導入時的版本不同就是「改過」。
     // 統一階段：和回看留檔不同就是「統一改過」——統一表拿到手時往往已經改過一部分，和導入時比的話這些都看不出來。
     // 回看留檔是空的行沒有可比的東西，不算。（導出時寫哪些格子仍然看「和導入時是否不同」，和這裡無關）
     const st = stage(), base = st === 'unify' ? row.v3 : row.zh0;
-    row.changed = st !== 'first' && (st === 'unify' ? row.v3 !== '' && row.zh !== row.v3 : row.zh !== row.zh0);
+    row.changed = st !== 'first' && row.zh !== base && (st !== 'unify' || base !== '');
     row.dm = row.changed ? diffMarks(base, row.zh) : [];
     // 回看、統一階段：加的字有底色，但刪掉的字看不見——在刪除的位置留一個紅色小記號，鼠標放上去看刪了什麼
     if (row.changed && (st === 'review' || st === 'unify')) row.zm = row.zm.concat(cutMarks(base, row.zh));
@@ -92,7 +91,7 @@
   /** 兩句譯文算不算一樣：同樣不看控制碼、換行和全角空格（原文只差一個換行時，譯文的換行自然也不同） */
   const sameZh = (a, b) => a === b || ck.sameKey(a) === ck.sameKey(b);
   // 一大組相同原文互相比時，清理後的譯文每行只算一次（存在行上，譯文變了才重算）
-  const zkOf = (r) => { if (r.zkOf !== r.zh) { r.zk = ck.sameKey(r.zh); r.zkOf = r.zh; } return r.zk; };
+  const zkOf = (r) => { if (r.zkSrc !== r.zh) { r.zk = ck.sameKey(r.zh); r.zkSrc = r.zh; } return r.zk; };
   /** 相同原文、兩邊都翻了、譯文卻不一樣 */
   const dupConflict = (row) => row.zh !== '' && dupOthers(row).some((o) => o.zh !== '' && o.zh !== row.zh && zkOf(o) !== zkOf(row));
 
@@ -207,8 +206,8 @@
   /** 這一行檢查出的問題，按種類列出；level 是其中最高的級別 */
   function issues(row, st) {
     const list = [];
-    if (row.zm.some((m) => m.type === 'err')) list.push('錯詞');
-    if (row.zm.some((m) => m.type === 'kana')) list.push('殘留假名');
+    if (st.word) list.push('錯詞');
+    if (st.kana) list.push('殘留假名');
     for (const f of row.fmt) list.push(f);
     for (const f of row.codeErr) list.push(f);
     const errs = list.length;
@@ -218,8 +217,8 @@
     return { list, level: errs ? 'err' : 'info' };
   }
 
-  /** 原文和譯文中間的狀態列：完成或鎖定、備註、各種提示 */
   const bySeen = () => stage() === 'proof' || stage() === 'review';
+  /** 原文和譯文中間的狀態列：完成或鎖定、備註、各種提示 */
   function paintStatus(row) {
     if (!row.midEl) return;
     const st = status(row);
@@ -244,19 +243,21 @@
         BC.ui.icon('alert'), found.list.length > 1 ? h('b', null, String(found.list.length)) : null) : null));
   }
 
-  /** 畫譯文格：空格在「顯示原文」時以灰色顯示原文；校對、回看時標出和導入版本的差異 */
+  /** q 在 text 裡不重疊地出現的所有位置 */
+  function occurrences(text, q) {
+    const out = [];
+    for (let p = text.indexOf(q); p >= 0; p = text.indexOf(q, p + q.length)) out.push(p);
+    return out;
+  }
   /** 查找欄正在找的字在這一格裡的位置（只是加底色，不改字寬）。which：'ja' 或 'zh' */
   function findMarks(row, which) {
     const f = S.find;
-    if (!f || !f.q || f.scope !== which) return [];
-    const text = row[which], out = [];
-    for (let p = text.indexOf(f.q); p >= 0; p = text.indexOf(f.q, p + f.q.length)) {
-      out.push({ s: p, e: p + f.q.length, cls: f.cur && f.cur.i === row.i && f.cur.s === p ? 'find find-cur' : 'find' });
-    }
-    return out;
+    if (!f.q || f.scope !== which) return [];
+    return occurrences(row[which], f.q).map((p) => ({ s: p, e: p + f.q.length, cls: f.cur && f.cur.i === row.i && f.cur.s === p ? 'find find-cur' : 'find' }));
   }
   const paintJa = (row) => paint(row.jaEl, row.ja, row.jr.marks, '', findMarks(row, 'ja'), '');
 
+  /** 畫譯文格：空格在「顯示原文」時以灰色顯示原文；校對、回看時標出和導入版本的差異，統一時標出和回看留檔的差異 */
   function paintZh(row) {
     // 正在這一格裡、而且已經把原文刪掉或改掉時，不再把灰色原文畫在輸入框底下
     const ghost = ghostable(row) && (row.ghosting || !row.focused);
@@ -272,7 +273,7 @@
     }
   }
 
-  /** 回看階段的「校對稿」列：只讀，顯示初翻到校對的改動。內容在導入時就定了，只需要畫一次。 */
+  /** 回看階段的「校對稿」列、統一階段的「回看稿」列：只讀，標出它相對上一稿的改動。內容在導入時就定了，只需要畫一次。 */
   function buildProof(row) {
     const el = h('div', { class: 'c-proof' });
     const text = h('div', { class: 'ptext' });
@@ -287,7 +288,7 @@
     } else if (was !== '' && was !== cur) {
       const old = h('div', { class: 'old' });
       fillOld(old, unify ? '校對' : '初翻', was, cur);
-      paint(text, cur, [], '', diffMarks(was, cur).map((m) => Object.assign({ cls: 'hl-proof' }, m)).concat(dim), 'hl-proof');
+      paint(text, cur, [], '', diffMarks(was, cur).concat(dim), 'hl-proof');
       el.classList.add('changed');
       el.append(old, text);
     } else {
@@ -339,7 +340,7 @@
   // ---------- 灰色原文（只是顯示，改過或確認過才成為譯文） ----------
   /** 進入空格時，把原文放進輸入框供修改；此時它仍不算譯文 */
   function beginGhost(row) {
-    if (row.ghosting || !row.ta || !ghostable(row)) return;
+    if (row.ghosting || !ghostable(row)) return;
     row.ghosting = true;
     row.ghostSession = true;    // 這次進入時是空格：離開之前，內容只要又變回和原文一模一樣，就仍然算空的（除非手動改過，見 onInput）
     row.confirmed = false;
@@ -350,22 +351,24 @@
   /** 離開這一格：沒有改動就恢復成空格 */
   function endGhost(row) {
     row.ghostSession = false;
-    row.confirmed = false;
-    row.touched = false;
-    row.restored = false;
     if (!row.ghosting) return;
     row.ghosting = false;
-    if (row.ta) row.ta.value = row.zh;
+    row.ta.value = row.zh;
   }
 
   // ---------- 修改譯文 ----------
+  const lockedToast = (row, type) => BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖。', type);
+  // 撤銷、重做只限「這一趟進入之後」的修改（見 init 裡的 beforeinput），頂欄按鈕（multi.js）也按這裡判斷
+  const canUndo = (row) => row.ta.value !== row.startValue;
+  const canRedo = (row) => row.undone > 0;
+  const noUndoToast = () => BC.ui.toast('這一格沒有可以撤銷的修改了。要找回以前的譯文，用右側的「歷史版本」');
   /**
    * 以可撤銷（Ctrl+Z）的方式改寫譯文。plan(目前輸入框裡的文字) 返回 { s, e, text }：把 s 到 e 換成 text。
    * 鎖定的行不能改，返回 false。
    */
   function edit(row, plan) {
     renderRow(row);
-    if (row.lock) { BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖。', 'error'); return false; }
+    if (row.lock) { lockedToast(row, 'error'); return false; }
     const ta = row.ta, before = row.zh;
     row.explicit = true;   // 由按鈕或快捷鍵明確寫入的內容，即使和原文相同也算譯文
     ta.focus();          // 取得焦點時，空格可能先被放進灰色原文，所以之後才讀目前的文字
@@ -391,6 +394,8 @@
   }
   const setZh = (row, text) => edit(row, (cur) => ({ s: 0, e: cur.length, text }));
   const replaceRange = (row, s, e, text) => edit(row, () => ({ s, e, text }));
+  /** 把這一格裡的錯詞 word 全部改成 c */
+  const fixAll = (row, word, c) => setZh(row, row.zh.split(word).join(c));
   /**
    * 把一段字插到這一格的光標位置。fromJa=true：插入的是原文裡本來就有的東西（控制碼）。
    */
@@ -412,7 +417,10 @@
     });
   }
 
+  // 常規對應：雙引號 “ ” 換成「」，單引號 ‘ ’ 換成『』。個人設置「單引號鍵打「」」打開時對調
+  // （雙引號要按 Shift，容易按錯；只對打開的人生效，所以不改默認）
   const CORNER = { '\u201c': '「', '\u201d': '」', '\u2018': '『', '\u2019': '』' };
+  const CORNER_SWAPPED = { '\u2018': '「', '\u2019': '」', '\u201c': '『', '\u201d': '』' };
   const CURLY = /[\u201c\u201d\u2018\u2019]/;
   const CURLY_ALL = /[\u201c\u201d\u2018\u2019]/g;
   let byProgram = false;
@@ -426,11 +434,11 @@
     // 輸入法選字期間（拼音還沒變成字）：只把輸入框裡此刻的字照樣畫出來，別的都不做——
     // 不把拼音當成譯文、不算字數、不查錯詞、不重畫右側和狀態列。選定或取消的那一刻（compositionend）再完整處理一次。
     // 以前每按一個拼音字母都完整處理一遍，右上角的字數會一直跳
-    if (ev && ev.isComposing) { row.composing = true; paint(row.bd, ta.value, [], TAIL); return; }
+    if (ev.isComposing) { row.composing = true; paint(row.bd, ta.value, [], TAIL); return; }
     row.composing = false;
-    if (!(ev && String(ev.inputType || '').startsWith('history'))) row.undone = 0;   // 有了新的修改，之前撤銷的那幾步就不能重做了
+    if (!String(ev.inputType || '').startsWith('history')) row.undone = 0;   // 有了新的修改，之前撤銷的那幾步就不能重做了
     // 連打兩個半角空格：換成一個全角空格（譯文的縮進用全角）。用可撤銷的方式換，Ctrl+Z 會變回兩個半角；輸入法組字中不動
-    if (ev && ev.inputType === 'insertText' && ev.data === ' ' && !ev.isComposing) {
+    if (ev.inputType === 'insertText' && ev.data === ' ') {
       const c = ta.selectionStart;
       if (c >= 2 && ta.selectionEnd === c && ta.value.slice(c - 2, c) === '  ') {
         ta.setSelectionRange(c - 2, c);
@@ -442,20 +450,20 @@
     }
     // 打進來的中文引號（分前後的 “ ” ‘ ’）換成直角引號，時機和上面的空格一樣：打字的當下就換，Ctrl+Z 變回原來打的引號。
     // 引號多半經輸入法進來，所以選定的那一刻（compositionend 補的這一次）也算；粘貼的不換，英文半角引號不換
-    if (ev && !byProgram && !ev.isComposing && (ev.inputType === 'insertText' || ev.inputType === 'insertCompositionText') && typeof ev.data === 'string' && CURLY.test(ev.data)) {
+    if (!byProgram && (ev.inputType === 'insertText' || ev.inputType === 'insertCompositionText') && typeof ev.data === 'string' && CURLY.test(ev.data)) {
       const c = ta.selectionStart;
       const n = ev.data.length;
       // 焦點還在這一格才換：execCommand 是對著有焦點的輸入框做的
       if (document.activeElement === ta && ta.selectionEnd === c && c >= n && ta.value.slice(c - n, c) === ev.data) {
         ta.setSelectionRange(c - n, c);
         let swapped = false;
-        try { swapped = document.execCommand('insertText', false, ev.data.replace(CURLY_ALL, (ch) => CORNER[ch])); } catch (_) { swapped = false; }
+        try { swapped = document.execCommand('insertText', false, ev.data.replace(CURLY_ALL, (ch) => (BC.ui.pref('quote-swap') ? CORNER_SWAPPED : CORNER)[ch])); } catch (_) { swapped = false; }
         if (swapped) return;   // 同上：換的那一下會再觸發一次輸入事件
         ta.setSelectionRange(c, c);
       }
     }
     // 從灰色原文裡把字拖走不算修改：放回原樣
-    if (row.ghosting && ev && ev.inputType === 'deleteByDrag') { ta.value = row.ja; return; }
+    if (row.ghosting && ev.inputType === 'deleteByDrag') { ta.value = row.ja; return; }
     // 灰色原文的界線：這次進入時是空格、又沒有明確確認過，那麼內容只要和原文一模一樣（例如打了字又撤銷、
     // 輸入法取消組字），就仍然算空的，不會被保存成譯文
     // 只管「這次進入時是空格」的這一趟：已經存過譯文、離開過的格子，之後改成和原文一樣就是譯文（只有標點的台詞常常如此），不能丟。
@@ -463,10 +471,10 @@
     // 例外：這一趟裡手動改出過和原文不同的內容，之後再改回一樣，就是譯文（用戶 2026-12-30）。
     // 中日文漢字完全一樣的詞也要求譯者刪掉日文的字重打，重打出來的自然和原文一模一樣，不能因此不算。
     // 用 Ctrl+Z 撤銷回原文的是反悔，仍然算沒動過；輸入法打了拼音又取消的，從頭到尾沒出現過別的內容，也不算
-    const history = !!ev && String(ev.inputType || '').startsWith('history');
+    const history = String(ev.inputType || '').startsWith('history');
     // 真的打進了字（或貼進了東西）：選中原文直接打出一樣的字時，內容從頭到尾沒有變過，光看內容看不出動過手
-    const kind = String((ev && ev.inputType) || '');
-    const typed = !history && kind.startsWith('insert') && (kind === 'insertFromPaste' || (typeof ev.data === 'string' && ev.data !== ''));
+    const kind = String(ev.inputType || '');
+    const typed = kind.startsWith('insert') && (kind === 'insertFromPaste' || (typeof ev.data === 'string' && ev.data !== ''));
     if (row.ghostSession) {
       if (ta.value !== row.ja || typed) row.touched = true;
       // 已經手動改回成和原文一樣了（這時它已經是譯文）：之後再打字又撤銷，撤回到的是這份譯文，不是最初沒動過的灰色原文，不能作廢
@@ -528,7 +536,7 @@
     if (!row.lock && row.focused) beginGhost(row);   // 光標還在這一格裡：解鎖後照常顯示灰色原文
     refreshRow(row);
     S.onEdit(row);
-    if (S.onLock) S.onLock();   // 篩選裡的「已鎖定」要跟著有沒有鎖定的行出現或消失
+    S.onLock();   // 篩選裡的「已鎖定」要跟著有沒有鎖定的行出現或消失
     if (S.active === row) BC.panel.render(row);
   }
 
@@ -601,9 +609,9 @@
   /** 在光標處列出這一格原文命中的術語，選一個插入到光標位置 */
   let pickRow = null, pickTop = 0;   // 術語列表是在哪一格、那一格當時的位置打開的
   function openTermPick(row) {
-    if (row.lock) { BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖。', 'error'); return; }
+    if (row.lock) { lockedToast(row, 'error'); return; }
     const list = [];
-    for (const t of row.jr.terms) for (const zh of t.zh) list.push({ ja: t.ja, zh, mine: (t.mineZh || []).includes(zh) });
+    for (const t of row.jr.terms) for (const zh of t.zh) list.push({ ja: t.ja, zh, mine: t.mineZh.includes(zh) });
     // 術語後面接著列原文裡的控制碼，原樣插入
     for (const code of ck.codesOf(row.ja)) list.push({ ja: '控制碼', zh: code, code: true });
     if (!list.length) { BC.ui.toast('這一格的原文沒有術語，也沒有控制碼'); return; }
@@ -620,7 +628,7 @@
     if (BC.pick.onKey(ev)) return;
     if (BC.multi.onKey(ev)) return;
     // 鎖定的格子打不了字：說一聲為什麼，不然像是工具沒反應
-    if (row.lock && String(pressed).length === 1 && !ctrlKey && !altKey && !ev.metaKey) BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖。');
+    if (row.lock && String(pressed).length === 1 && !ctrlKey && !altKey && !ev.metaKey) lockedToast(row);
     const isL = String(pressed).toLowerCase() === 'l' || code === 'KeyL';
     // Ctrl+Shift+L：列出這一格的術語（和 Trados 相同）；列表開著時再按一次是關掉
     if (ctrlKey && shiftKey && !altKey && isL) {
@@ -694,12 +702,12 @@
         item.append(h('div', { class: 'tip-btns' }, h('button', { onmousedown: (ev) => ev.preventDefault(), onclick: () => { insertAtCaret(row, m.code, true); hideTip(); } }, '插入到譯文')));
         tipBtns = true;
       }
-      if (isZh && !row.lock && m.type === 'err' && m.choices && m.choices.length) {
+      if (isZh && !row.lock && m.type === 'err' && m.choices.length) {
         const count = row.zm.filter((x) => x.type === 'err' && x.word === m.word).length;
         const btns = h('div', { class: 'tip-btns' });
         for (const c of m.choices) {
           btns.append(h('button', { onclick: () => { if (row.zh.slice(m.s, m.e) === m.word) replaceRange(row, m.s, m.e, c); hideTip(); } }, '改為「' + c + '」'));
-          if (count > 1) btns.append(h('button', { onclick: () => { setZh(row, row.zh.split(m.word).join(c)); hideTip(); } }, '本格全部改為「' + c + '」'));
+          if (count > 1) btns.append(h('button', { onclick: () => { fixAll(row, m.word, c); hideTip(); } }, '本格全部改為「' + c + '」'));
         }
         item.append(btns);
         tipBtns = true;
@@ -737,7 +745,6 @@
     });
   }
 
-  // ---------- 對外 ----------
   // ---------- 列頭上的篩選 ----------
   const clearBtn = (what) => h('button', { type: 'button', class: 'hx-x', title: '清除這個篩選', dataset: { clear: what } }, '×');
   /** 原文、譯文列頭：漏斗圖標、目前篩選的字、清除按鈕。點列頭才彈出輸入框 */
@@ -885,7 +892,7 @@
     gridEl.textContent = '';
     hideTip();
     BC.pick.close();
-    BC.multi.reset(S);
+    BC.multi.reset();
     if (io) io.disconnect();
     const st = stage();
     wrapEl.className = 'stage-' + st;
@@ -989,8 +996,8 @@
       const r = rowOf(ev);
       if (!r) return;   // 查找框、備註框、對話框裡的輸入框不管
       if (type === 'historyUndo') {
-        if (r.ta.value === r.startValue) { ev.preventDefault(); BC.ui.toast('這一格沒有可以撤銷的修改了。要找回以前的譯文，用右側的「歷史版本」'); } else r.undone = (r.undone || 0) + 1;
-      } else if (!(r.undone > 0)) ev.preventDefault();
+        if (!canUndo(r)) { ev.preventDefault(); noUndoToast(); } else r.undone = (r.undone || 0) + 1;
+      } else if (!canRedo(r)) ev.preventDefault();
       else r.undone--;
     }, true);
     gridEl.addEventListener('focusin', (ev) => {
@@ -1053,10 +1060,10 @@
     tipEl.addEventListener('mouseleave', scheduleHide);
   }
 
-  /** 套用篩選與搜索，並讓看得見的行隔行變色。返回顯示的行數 */
+  /** 套用篩選，並讓看得見的行隔行變色。返回顯示的行數 */
   function applyFilter() {
     paintHead();
-    BC.multi.reset(null, true);   // 篩選變了，選中的行可能已經看不到：取消選中
+    BC.multi.reset(true);   // 篩選變了，選中的行可能已經看不到：取消選中
     let shown = 0;
     for (const row of S.rows) {
       const ok = matches(row);
@@ -1068,7 +1075,6 @@
     return shown;
   }
 
-  /** 詞庫更新後全部重查 */
   /** 「顯示原文」開關變了：把已經畫出來的空格子重畫一遍（只是顯示，不動譯文） */
   function repaintGhost() {
     for (const row of S.rows) {
@@ -1092,13 +1098,14 @@
     setActive(row);
   }
 
+  /** 詞庫更新後全部重查 */
   function recheckAll() {
     for (const row of S.rows) { row.zm = null; if (row.rendered) refreshRow(row); }
     if (S.active) BC.panel.render(S.active);
   }
 
   function stats() {
-    let done = 0, issue = 0, skip = 0, errs = 0, seen = 0;
+    let done = 0, issue = 0, skip = 0, seen = 0;
     // 各種原因各有多少行（狀態篩選的下拉裡顯示）
     const by = { errAll: 0, errWord: 0, errKana: 0, errFmt: 0, errCode: 0, infoAll: 0, miss: 0, dup: 0 };
     for (const row of S.rows) {
@@ -1107,7 +1114,7 @@
       else { if (st.done) done++; if (row.seen) seen++; }
       const red = st.err || st.fmt || st.code, blue = st.miss || st.dup;
       if (red || blue) issue++;
-      if (red) { errs++; by.errAll++; }   // 紅色的錯誤（錯詞、殘留假名、格式、控制碼），不含藍色的提醒
+      if (red) by.errAll++;   // 紅色的錯誤（錯詞、殘留假名、格式、控制碼），不含藍色的提醒
       if (st.word) by.errWord++;
       if (st.kana) by.errKana++;
       if (st.fmt) by.errFmt++;
@@ -1116,8 +1123,8 @@
       if (st.miss) by.miss++;
       if (st.dup) by.dup++;
     }
-    return { total: S.rows.length - skip, done, seen, issue, skip, errs, by };
+    return { total: S.rows.length - skip, done, seen, issue, skip, by };
   }
 
-  BC.grid = { tagPill, init, mount, applyFilter, recheckAll, repaintGhost, repaintFind, showRow, stats, status, dupOthers, sameZh, setZh, insertAtCaret, replaceRange, toggleLock, setNote, focusRow, renderRow, refreshRow, putZh };
+  BC.grid = { tagPill, init, mount, applyFilter, recheckAll, repaintGhost, repaintFind, showRow, stats, status, dupOthers, sameZh, setZh, insertAtCaret, replaceRange, toggleLock, setNote, focusRow, refreshRow, putZh, canUndo, canRedo, noUndoToast, fixAll, occurrences };
 })(globalThis.BC = globalThis.BC || {});

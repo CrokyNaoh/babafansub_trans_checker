@@ -28,7 +28,7 @@
   const COLOR_ALIAS = { 正紅: '紅色', 藏青: '墨藍', 淺藍: '天藍' };   // 同一個顏色的另一種叫法
   /**
    * 給元素標上某個顏色名的顏色：認得的設好兩套色值（CSS 按外觀取用），認不出的加 unknown 類。
-   * 元素要帶 rc 類，樣式在 app.css。空名字不標。
+   * 會給元素加上 rc 類，樣式在 app.css。空名字不標。
    */
   function tint(el, name) {
     const key = String(name || '').trim();
@@ -64,7 +64,7 @@
     return box;
   }
   const TOAST_MAX = 4, TOAST_LONG = 30;
-  // keep=true：不管多短都留著等人關
+  // keep=true（只對錯誤提示有用）：不管多短都留著等人關
   function toast(msg, type, keep) {
     const box = seatToasts(), text = String(msg);
     for (const old of [...box.children]) if (old.dataset.text === text) old.remove();   // 同一句不疊著出現
@@ -178,5 +178,16 @@
     });
   }
 
-  BC.ui = { h, icon, tint, colorChip, toast, guard, explain, download, fmtTime, fmtWhen, ago, stamp, dialog, busy, pickFile };
+  const UNSUPPORTED = '這個瀏覽器不能用，請改用新版本的 Chrome 或 Edge 打開。';
+  /** 表格是不是被擋住了（中間有要先處理的提示）：這時不能修改譯文 */
+  const tableLocked = () => { const work = document.getElementById('work'); return !!(work && work.inert); };
+  const LOCKED_TEXT = '現在不能修改譯文，請先處理表格中間的提示';
+  /** 本地術語的翻譯旁邊的小三角 */
+  // 個人設置：記在這個瀏覽器裡，只有開和關兩種。讀寫不了（瀏覽器禁用了存儲）就當作關著
+  const prefKey = (name) => 'babacat-pref-' + name;
+  const pref = (name) => { try { return localStorage.getItem(prefKey(name)) === '1'; } catch (e) { return false; } };
+  const setPref = (name, on) => { try { if (on) localStorage.setItem(prefKey(name), '1'); else localStorage.removeItem(prefKey(name)); } catch (e) { console.warn('設置沒存下來', e); } };
+  const mineMark = () => h('i', { class: 'mine-mark', title: '本地術語' });
+
+  BC.ui = { pref, setPref, h, icon, tint, colorChip, toast, guard, explain, download, fmtTime, fmtWhen, stamp, dialog, busy, pickFile, UNSUPPORTED, tableLocked, LOCKED_TEXT, mineMark };
 })(globalThis.BC = globalThis.BC || {});

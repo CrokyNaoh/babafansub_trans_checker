@@ -1,4 +1,5 @@
-// 本機保存（IndexedDB）。所有稿件、詞庫、記憶庫都只存在使用者自己的瀏覽器裡。
+// 本機保存（IndexedDB），只存在使用者自己的瀏覽器裡：稿件的備份、詞庫緩存、記憶庫、還原點、修改紀錄等。
+// 稿件本身以存檔文件夾裡的進度文件為準。
 (function (BC) {
   'use strict';
   const DB_NAME = 'babacat', DB_VERSION = 1;
@@ -44,6 +45,8 @@
   }
 
   const range = (pid) => IDBKeyRange.bound([pid, 0], [pid, Number.MAX_SAFE_INTEGER]);
+  /** 把游標走到的記錄全部刪掉 */
+  const deleteEach = (req) => { req.onsuccess = () => { const c = req.result; if (c) { c.delete(); c.continue(); } }; };
 
   BC.store = {
     open,
@@ -52,16 +55,14 @@
     put: (store, value, key) => tx(store, 'readwrite', (s) => wrap(key === undefined ? s.put(value) : s.put(value, key))),
     del: (store, key) => tx(store, 'readwrite', (s) => wrap(s.delete(key))),
     rows: (pid) => tx('rows', 'readonly', (s) => wrap(s.getAll(range(pid)))),
-    putRows: (rows) => tx('rows', 'readwrite', (s) => { for (const r of rows) s.put(r); }),
     /** 稿件資訊和被修改的行一起寫入，要嘛都成功要嘛都不變 */
     saveRows: (proj, rows) => tx(['projects', 'rows'], 'readwrite', (p, r) => { p.put(proj); for (const x of rows) r.put(x); }, true),
     /** 用新的內容整份替換某稿件的行 */
     replaceRows: (proj, rows) => tx(['projects', 'rows'], 'readwrite', (p, r) => { p.put(proj); r.delete(range(proj.id)); for (const x of rows) r.put(x); }),
-    /** 建立稿件：資訊、原文件、所有行、附帶記憶庫在同一個交易裡完成，中途失敗不會留下不完整的稿件 */
-    createProject: (proj, buf, rows, tm) => tx(['projects', 'rows', 'files', 'tms'], 'readwrite', (p, r, f, t) => {
+    /** 建立稿件：資訊、原文件、所有行在同一個交易裡完成，中途失敗不會留下不完整的稿件 */
+    createProject: (proj, buf, rows) => tx(['projects', 'rows', 'files'], 'readwrite', (p, r, f) => {
       p.put(proj); f.put(buf, proj.id);
       for (const x of rows) r.put(x);
-      if (tm) t.put(tm);
     }),
     history: (pid, i) => tx('hist', 'readonly', (s) => wrap(s.index('row').getAll(IDBKeyRange.only([pid, i])))),
     addHistory: (rec) => tx('hist', 'readwrite', (s) => wrap(s.add(rec))),
@@ -80,12 +81,10 @@
     }),
     async deleteProject(pid) {
       await tx(['projects', 'rows', 'files', 'kv', 'hist', 'tms', 'snaps'], 'readwrite', (p, r, f, kv, h, tms, snaps) => {
-        const sc = snaps.index('pid').openCursor(IDBKeyRange.only(pid));
-        sc.onsuccess = () => { const c = sc.result; if (c) { c.delete(); c.continue(); } };
+        deleteEach(snaps.index('pid').openCursor(IDBKeyRange.only(pid)));
         p.delete(pid); r.delete(range(pid)); f.delete(pid); tms.delete('p' + pid);
         kv.delete('terms:' + pid); kv.delete('err:' + pid); kv.delete('fileHandle:' + pid); kv.delete('fileState:' + pid);
-        const cur = h.index('row').openCursor(IDBKeyRange.bound([pid, 0], [pid, Number.MAX_SAFE_INTEGER]));
-        cur.onsuccess = () => { const c = cur.result; if (c) { c.delete(); c.continue(); } };
+        deleteEach(h.index('row').openCursor(range(pid)));
       });
     },
   };

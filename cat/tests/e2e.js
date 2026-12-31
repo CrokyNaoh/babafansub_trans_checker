@@ -807,7 +807,7 @@ const log = (...a) => console.log('·', ...a);
     log('還原點名額', JSON.stringify(kinds));
   }
 
-  // 瀏覽器裡的內容比進度文件新時，用「打開進度文件」重選同一個文件：自動補進文件，不詢問、不被舊文件換掉
+  // 瀏覽器裡的內容比進度文件新時，重選同一個進度文件：自動補進文件，不詢問、不被舊文件換掉
   {
     await page.locator('#grid .row').nth(7).locator('textarea').click();
     await page.keyboard.insertText('重選同一文件');
@@ -831,7 +831,7 @@ const log = (...a) => console.log('·', ...a);
     await page.reload();
     await waitSaved(/已保存/);
     await page.evaluate((n) => { window.__pickName = n; }, csvName);
-    await page.evaluate(() => BC.app.openFromFile());
+    await page.evaluate(async () => { const [handle] = await window.showOpenFilePicker(); await BC.app.openFromHandle(handle); });
     page.off('dialog', leave);
     await waitSaved(/已保存/);
     assert.equal(await page.locator('dialog .dlg-head:has-text("備份不同")').count(), 0, '重選同一個文件不應該詢問');
@@ -1022,16 +1022,16 @@ const log = (...a) => console.log('·', ...a);
     // 同名的表格副本已存在而內容不同：舊的另存，不直接蓋掉
     const kept = await page.evaluate(async () => {
       const W = BC.workdir, root = await navigator.storage.getDirectory();
-      await W.saveSource('副本測試', new Uint8Array([1, 2, 3]).buffer, 't1');
-      await W.saveSource('副本測試', new Uint8Array([1, 2, 3]).buffer, 't2');
-      await W.saveSource('副本測試', new Uint8Array([9, 9]).buffer, 't3');
+      await W.saveSource('副本測試', new Uint8Array([1, 2, 3]).buffer);
+      await W.saveSource('副本測試', new Uint8Array([1, 2, 3]).buffer);
+      await W.saveSource('副本測試', new Uint8Array([9, 9]).buffer);
       const names = [];
       for await (const [n] of root.entries()) if (n.startsWith('副本測試')) names.push(n);
-      const old = new Uint8Array(await (await (await root.getFileHandle('副本測試_原表_t3.xlsx')).getFile()).arrayBuffer());
+      const old = new Uint8Array(await (await (await root.getFileHandle(names.find((n) => n !== '副本測試_原表.xlsx'))).getFile()).arrayBuffer());
       for (const n of names) await root.removeEntry(n);
-      return { names: names.sort(), old: [...old] };
+      return { names: names.map((n) => n.replace(/_\d{4}-\d{4}\.xlsx$/, '_時間.xlsx')).sort(), old: [...old] };
     });
-    assert.deepEqual(kept, { names: ['副本測試_原表.xlsx', '副本測試_原表_t3.xlsx'], old: [1, 2, 3] });
+    assert.deepEqual(kept, { names: ['副本測試_原表.xlsx', '副本測試_原表_時間.xlsx'], old: [1, 2, 3] });
   }
 
   // 換到另一個存檔文件夾：正開著的稿件仍存在原處，要明確標出來；它在稿件列表裡仍有入口
@@ -1534,6 +1534,31 @@ const log = (...a) => console.log('·', ...a);
       await S(([i, text]) => BC.grid.setZh(BC.app.S.rows[i], text), [gs, base]);
       await S((i) => BC.grid.focusRow(BC.app.S.rows[i], true), gs);
       await page.keyboard.press('Control+End');
+    }
+    // 使用說明裡的「對調：單引號鍵打「」」開關：打開後對調，關掉恢復；記在瀏覽器裡，重開窗口還是開著
+    {
+      const gq = await S(() => BC.app.S.rows.findIndex((r, i) => i > 90 && r.zh === '' && !r.lock));
+      const zq = () => S((i) => BC.app.S.rows[i].zh, gq);
+      const closeHelp = () => page.click('dialog[open] .dlg-head .x');
+      const toggle = async () => { await page.click('#btn-help'); await page.click('#set-quote-swap'); const on = await page.getAttribute('#set-quote-swap', 'aria-checked'); await closeHelp(); return on; };
+      assert.equal(await toggle(), 'true');
+      const startQ = '引';   // 先放一個字：空格子進去會顯示灰色原文，打的字會接在原文後面
+      await S(([i, text]) => BC.grid.setZh(BC.app.S.rows[i], text), [gq, startQ]);
+      await S((i) => BC.grid.focusRow(BC.app.S.rows[i], true), gq);
+      await page.keyboard.press('Control+End');
+      for (const ch of ['\u2018', '\u2019', '\u201c', '\u201d']) await page.keyboard.insertText(ch);
+      assert.equal(await zq(), startQ + '「」『』', '打開後：單引號換成「」，雙引號換成『』');
+      await page.click('#btn-help');
+      assert.equal(await page.getAttribute('#set-quote-swap', 'aria-checked'), 'true', '開關記得住');
+      await page.click('#set-quote-swap');
+      await closeHelp();
+      assert.equal(await page.$$eval('#btn-settings', (e) => e.length), 0, '頂欄沒有設置按鈕');
+      await S((i) => BC.grid.focusRow(BC.app.S.rows[i], true), gq);
+      await page.keyboard.press('Control+End');
+      for (const ch of ['\u2018', '\u2019', '\u201c', '\u201d']) await page.keyboard.insertText(ch);
+      assert.equal(await zq(), startQ + '「」『』『』「」', '關掉後恢復常規對應');
+      await S((i) => BC.grid.setZh(BC.app.S.rows[i], ''), gq);
+      log('引號對調', '使用說明裡的開關：打開對調，關掉恢復，記在瀏覽器裡');
     }
     // 「顯示原文」開關：關掉後空格子不再顯示灰色原文，再開又顯示；譯文和已有內容不受影響
     const before2 = await snap();
@@ -2692,6 +2717,46 @@ const log = (...a) => console.log('·', ...a);
     await page.mouse.move(...(await noBox(5)));
     await page.mouse.up();
     assert.deepEqual(await selRows(), [2, 3, 4, 5]);
+    // 直接在譯文格裡拖：拖到別的行就是選多行，光標留在按下的那一格，格子裡不留選中的字
+    await page.keyboard.press('Escape');
+    const taBox = async (i, fx) => { const b = await ta(i).boundingBox(); return [b.x + b.width * (fx || 0.5), b.y + b.height / 2]; };
+    await page.mouse.move(...(await taBox(2)));
+    await page.mouse.down();
+    await page.mouse.move(...(await taBox(3)));
+    await page.mouse.move(...(await taBox(4)));
+    await page.mouse.up();
+    assert.deepEqual([await selRows(), await focusAt(), await S(() => { const t = document.activeElement; return t.selectionEnd - t.selectionStart; })], [[2, 3, 4], 2, 0]);
+    await page.keyboard.press('Control+c');
+    await page.waitForSelector('.toast:has-text("已複製 3 行譯文。")');
+    // 在同一格裡橫著拖：照舊是選這一格的字，不選行
+    await page.mouse.move(...(await taBox(4, 0.02)));
+    await page.mouse.down();
+    await page.mouse.move(...(await taBox(4, 0.3)));
+    await page.mouse.move(...(await taBox(4, 0.6)));
+    await page.mouse.up();
+    assert.deepEqual([await selRows(), await focusAt()], [[], 4]);
+    assert.ok((await S(() => { const t = document.activeElement; return t.selectionEnd - t.selectionStart; })) > 0, '同一格裡拖是選字');
+    // 在原文格裡拖過幾行：是選原文的字，不選行
+    const jaBox = async (i) => { const b = await rowLoc(i).locator('.c-ja').boundingBox(); return [b.x + 30, b.y + b.height / 2]; };
+    await page.mouse.move(...(await jaBox(2)));
+    await page.mouse.down();
+    await page.mouse.move(...(await jaBox(3)));
+    await page.mouse.move(...(await jaBox(4)));
+    await page.mouse.up();
+    assert.deepEqual(await selRows(), []);
+    // 拖到表格下邊會自動往下滾，選到原來看不到的行
+    await S(() => { const g = document.getElementById('grid'); g.style.maxHeight = '130px'; g.style.flex = 'none'; g.scrollTop = 0; });
+    await page.mouse.move(...(await taBox(0)));
+    await page.mouse.down();
+    const gb = await page.locator('#grid').boundingBox();
+    await page.mouse.move(gb.x + gb.width - 200, gb.y + gb.height - 20);
+    await page.mouse.move(gb.x + gb.width - 200, gb.y + gb.height - 5);
+    await page.waitForFunction(() => document.querySelectorAll('#grid .row.sel').length === 7, null, { timeout: 10000 });
+    await page.mouse.up();
+    assert.ok((await S(() => document.getElementById('grid').scrollTop)) > 0, '拖到下邊要自動滾動');
+    assert.deepEqual(await selRows(), [0, 1, 2, 3, 4, 5, 6]);
+    await S(() => { const g = document.getElementById('grid'); g.style.maxHeight = ''; g.style.flex = ''; g.scrollTop = 0; });
+    await page.keyboard.press('Escape');
     // 光標不在輸入框裡時 Esc 也能取消
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
     await page.keyboard.press('Escape');
@@ -2803,7 +2868,7 @@ const log = (...a) => console.log('·', ...a);
     await page.waitForSelector('.toast:has-text("已貼入 2 行")');
     assert.deepEqual((await zhs()).slice(1, 4), ['劉備', '真一', '真二']);
     assert.deepEqual(errors, []);
-    log('多行複製粘貼', '按住 Shift 點或在行號上拖選多行；複製一行一格；粘貼逐行往下填，蓋掉譯文、改鎖定行先問，整批撤銷和重做');
+    log('多行複製粘貼', '在譯文格裡拖、按住 Shift 點或在行號上拖選多行；複製一行一格；粘貼逐行往下填，蓋掉譯文、改鎖定行先問，整批撤銷和重做');
   }
   // ---------- 工具本身的新版本：提示、下載、過舊必須更新 ----------
   {

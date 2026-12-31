@@ -1,5 +1,5 @@
-// 存檔文件夾：使用者第一次使用時選一次，之後每份稿件的進度（CSV）和導入時的表格副本都自動存在這裡，
-// 打開工具時也從這裡列出稿件。瀏覽器裡只記「這個文件夾在哪」，稿件本身以文件夾裡的文件為準。
+// 存檔文件夾：使用者第一次使用時選一次，之後每份稿件的進度（CSV）和導入時的表格副本都自動存在這裡，自己登記的術語
+// （本地術語文件）也存在這裡。打開工具時從這裡列出稿件。稿件以文件夾裡的文件為準，瀏覽器裡的只是備份。
 (function (BC) {
   'use strict';
   const KEY = 'workDir';
@@ -50,7 +50,7 @@
     return granted;
   }
 
-  const state = () => ({ supported, has: !!dir, granted: !!dir && granted, name: dir ? dir.name : '' });
+  const state = () => ({ supported, has: !!dir, granted: ready(), name: dir ? dir.name : '' });
   const ready = () => !!dir && granted;
   const need = () => { if (!ready()) throw new Error('存檔文件夾還沒有準備好，請先在首頁選擇或允許使用存檔文件夾'); };
 
@@ -94,12 +94,12 @@
 
   /** 把導入的表格存一份副本，之後導出時不用再去找原來的文件。
    *  同名的副本已經存在而且內容不同（以前導入過另一版表格）：先把舊的另存成帶時間的名字，不直接蓋掉。 */
-  async function saveSource(name, buf, stamp) {
+  async function saveSource(name, buf) {
     need();
     const old = await readSource(name);
     if (old && old.byteLength) {
       if (sameBytes(old, buf)) return;
-      await writeBytes(safeName(name) + '_原表_' + (stamp || Date.now()) + '.xlsx', old);
+      await writeBytes(safeName(name) + '_原表_' + BC.ui.stamp() + '.xlsx', old);
     }
     await writeBytes(srcName(name), buf);
   }
@@ -133,13 +133,14 @@
   }
 
   const termsName = (project) => TERMS + safeName(project) + '.json';
+  const textOf = async (fileHandle) => new TextDecoder('utf-8').decode(await (await fileHandle.getFile()).arrayBuffer());
   /** 讀出文件夾裡某個文件的文字；沒有這個文件時返回 null，讀不了（被佔用、沒有許可）時報錯 */
   async function readText(fileName) {
     need();
     let handle;
     try { handle = await dir.getFileHandle(fileName); }
     catch (e) { if (e && e.name === 'NotFoundError') return null; throw e; }
-    return new TextDecoder('utf-8').decode(await (await handle.getFile()).arrayBuffer());
+    return textOf(handle);
   }
   /** 把文字寫進文件夾裡的某個文件（沒有就新建，有就整個換掉） */
   async function writeText(fileName, text) {
@@ -158,7 +159,7 @@
     const main = termsName(project), head = main.slice(0, -'.json'.length) + '-', out = [];
     for await (const [name, entry] of dir.entries()) {
       if (entry.kind !== 'file' || !name.startsWith(head) || !name.endsWith('.json') || /[\s()（）]/.test(name.slice(head.length))) continue;
-      try { out.push({ name, text: new TextDecoder('utf-8').decode(await (await entry.getFile()).arrayBuffer()) }); } catch (e) { /* 這一份現在讀不了：下次再說 */ }
+      try { out.push({ name, text: await textOf(entry) }); } catch (e) { /* 這一份現在讀不了：下次再說 */ }
     }
     return out;
   }
@@ -175,7 +176,7 @@
   }
 
   /** 存檔文件夾的句柄（已經允許使用時才給）：給選擇文件的窗口當起始位置用 */
-  const handle = () => (dir && granted ? dir : null);
+  const handle = () => (ready() ? dir : null);
 
   BC.workdir = { handle, supported, load, choose, grant, state, ready, list, csv, used, freeName, saveSource, readSource, saveCopy, owns, csvName, srcName, safeName, termsName, termsCopies, readText, writeText, removeFile };
 })(globalThis.BC = globalThis.BC || {});

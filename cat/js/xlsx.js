@@ -105,9 +105,9 @@
   const RE_F = new RegExp('<' + NS + 'f\\b[^>]*>([\\s\\S]*?)</' + NS + 'f>');
   const RE_IS = new RegExp('<' + NS + 'is\\b[^>]*>([\\s\\S]*?)</' + NS + 'is>');
 
+  const MAX_COLS = 60;   // 只讀前面這麼多列
   /** 讀一個工作表。返回 [{ r: Excel 行號, c: [各列文字] }]，只含有內容的行。 */
-  async function readSheet(wb, sheetIdx, opts) {
-    const maxCols = (opts && opts.maxCols) || 60;
+  async function readSheet(wb, sheetIdx) {
     const xml = await wb.text(wb.sheets[sheetIdx].path);
     if (xml == null) { console.warn('找不到工作表內容'); throw new Error('這個文件打不開，請確認是完好的 .xlsx 文件。'); }
     const sst = await wb.sharedStrings();
@@ -124,7 +124,7 @@
       while ((cm = cellRe.exec(m[2]))) {
         const ref = attr(cm[1], 'r');
         ci = ref ? colIndex(ref.replace(/\d+/g, '')) : ci + 1;
-        if (ci >= maxCols || cm[2] == null) continue;
+        if (ci >= MAX_COLS || cm[2] == null) continue;
         const t = attr(cm[1], 't');
         let val = '';
         if (t === 'inlineStr') {
@@ -151,6 +151,9 @@
     }
     return rows;
   }
+
+  /** XML 裡 tag 這個元素用的命名空間前綴（如 'x:'），沒有時是空的 */
+  const nsPrefix = (xml, tag) => (new RegExp('<([A-Za-z_][\\w.-]*:)?' + tag + '\\b').exec(xml) || [])[1] || '';
 
   function newCell(pfx, ref, style, text) {
     const s = style != null ? ' s="' + style + '"' : '';
@@ -192,7 +195,7 @@
   }
 
   function forceRecalc(wbXml) {
-    const pfx = (/<([A-Za-z_][\w.-]*:)?workbook\b/.exec(wbXml) || [])[1] || '';
+    const pfx = nsPrefix(wbXml, 'workbook');
     const reCalc = new RegExp('<' + pfx + 'calcPr\\b([^>]*?)(/?)>');
     const m = reCalc.exec(wbXml);
     if (m) {
@@ -215,7 +218,7 @@
   async function patchCols(wb, sheetIdx, byCol, skipped) {
     const path = wb.sheets[sheetIdx].path;
     const xml = await wb.text(path);
-    const pfx = (/<([A-Za-z_][\w.-]*:)?worksheet\b/.exec(xml) || [])[1] || '';
+    const pfx = nsPrefix(xml, 'worksheet');
     const cols = [...byCol.keys()].sort((x, y) => x - y);
     const wanted = new Set();
     for (const col of cols) for (const rn of byCol.get(col).keys()) wanted.add(rn);
@@ -248,15 +251,13 @@
     });
     return BC.zip.write(items);
   }
-  /** 只寫回一列（updates：Map（Excel 行號 → 文字）） */
-  const patch = (wb, sheetIdx, col, updates) => patchCols(wb, sheetIdx, new Map([[col, updates]]));
 
   /**
    * 在現有工作簿後面加上新的工作表（文字單元格），其餘內容原樣保留。返回新的 xlsx 字節。
    * sheets: [{ name, rows: string[][] }]。用來在派發的表格裡附上 info、術語、錯詞庫等頁簽。
    */
   async function addSheets(wb, sheets) {
-    const pfx = (/<([A-Za-z_][\w.-]*:)?workbook\b/.exec(wb.wbXml) || [])[1] || '';
+    const pfx = nsPrefix(wb.wbXml, 'workbook');
     const ridAttr = (/<[^>]*\bsheet\b[^>]*?\s([\w.-]+:id)\s*=/.exec(wb.wbXml) || [])[1] || 'r:id';
     let wbXml = wb.wbXml;
     let rels = await wb.text('xl/_rels/workbook.xml.rels');
@@ -311,5 +312,5 @@
     return BC.zip.write(Object.keys(files).map((name) => ({ name, data: enc.encode(files[name]) })));
   }
 
-  BC.xlsx = { open, readSheet, patch, patchCols, addSheets, build, colName, colIndex, escapeText, unescapeXml };
+  BC.xlsx = { open, readSheet, patchCols, addSheets, build, colName, escapeText, unescapeXml };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

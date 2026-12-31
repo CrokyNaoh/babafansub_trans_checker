@@ -2,7 +2,7 @@
 (function (BC) {
   'use strict';
   // 比相似度之前的清理：控制碼去掉、注音標記只留本體（和「相同原文」的算法一致），再去掉空白和各種括號
-  const norm = (s) => (BC.checker ? BC.checker.plain(s) : s).replace(/[\s\u3000「」『』【】（）()]/g, '');
+  const norm = (s) => BC.checker.plain(s).replace(/[\s\u3000「」『』【】（）()]/g, '');
 
   function levenshtein(a, b) {
     if (a === b) return 0;
@@ -93,7 +93,7 @@
       return result.slice(0, limit);
     }
 
-    return { add, query, get size() { return entries.length; } };
+    return { add, query };
   }
 
   /**
@@ -146,5 +146,5 @@
     return out;
   }
 
-  BC.tm = { create, norm, similarity, diff, changes };
+  BC.tm = { create, norm, diff, changes };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

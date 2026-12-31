@@ -34,9 +34,9 @@ test('xlsx: build → 讀回，換行、全角空格、特殊字符都保留', a
   assert.deepEqual(got[3].c, ['', '\u3000開頭空格  ']);
 });
 
-test('xlsx: patch 只改目標格，其他格與其他條目不變', async () => {
+test('xlsx: patchCols 只改目標格，其他格與其他條目不變', async () => {
   const wb = await xlsx.open(await xlsx.build([['ja', 'zh', 'x'], ['一', '', '留'], ['二', '舊', '留'], ['三']], 'S'));
-  const out = await xlsx.patch(wb, 0, 1, new Map([[2, '新\n\u3000行'], [3, ''], [4, '補上']]));
+  const out = await xlsx.patchCols(wb, 0, new Map([[1, new Map([[2, '新\n\u3000行'], [3, ''], [4, '補上']])]]));
   const wb2 = await xlsx.open(out);
   const got = await xlsx.readSheet(wb2, 0);
   assert.deepEqual(got.map((r) => r.c), [['ja', 'zh', 'x'], ['一', '新\n\u3000行', '留'], ['二', '', '留'], ['三', '補上']]);
@@ -44,7 +44,7 @@ test('xlsx: patch 只改目標格，其他格與其他條目不變', async () =>
   for (const name of ['xl/styles.xml', '[Content_Types].xml']) {
     assert.deepEqual(Buffer.from(await wb2.zip.get(name)), Buffer.from(await wb.zip.get(name)));
   }
-  await assert.rejects(() => xlsx.patch(wb, 0, 1, new Map([[99, 'x']])), /找不到/);
+  await assert.rejects(() => xlsx.patchCols(wb, 0, new Map([[1, new Map([[99, 'x']])]])), /找不到/);
 });
 
 test('xlsx: 帶命名空間前綴、共用字串、注音、富文本的文件', async () => {
@@ -58,7 +58,7 @@ test('xlsx: 帶命名空間前綴、共用字串、注音、富文本的文件',
   const buf = await zip.write(Object.keys(files).map((n) => ({ name: n, data: enc.encode(files[n]) })));
   const wb = await xlsx.open(buf);
   assert.deepEqual((await xlsx.readSheet(wb, 0)).map((r) => [r.r, r.c]), [[1, ['漢字', '', '紅 字\n尾']], [3, ['12.5', '12.5x']]]);
-  const wb2 = await xlsx.open(await xlsx.patch(wb, 0, 2, new Map([[1, '改'], [3, '加']])));
+  const wb2 = await xlsx.open(await xlsx.patchCols(wb, 0, new Map([[2, new Map([[1, '改'], [3, '加']])]])));
   const sheet = await wb2.text('xl/worksheets/s.xml');
   assert.match(sheet, /<x:c r="C1" s="5" t="inlineStr"><x:is><x:t xml:space="preserve">改<\/x:t><\/x:is><\/x:c>/);
   assert.deepEqual((await xlsx.readSheet(wb2, 0)).map((r) => r.c), [['漢字', '', '改'], ['12.5', '12.5x', '加']]);
@@ -294,12 +294,10 @@ test('dicts: info 頁簽的固定格式；表格裡只認 info 和格式標準�
   const cfg = await dicts.loadWorkbookConfig(full);
   assert.equal(cfg.hasInfo, true);
   assert.deepEqual(cfg.info, { project: 'demo', code: 'abc123', limit: 75, lineLimit: 0, sameLines: false, invalid: '' });
-  assert.deepEqual(cfg.warnings, []);
   assert.deepEqual(cfg.sheets.map((x) => x.name), ['Scenario', '第二章']);
   assert.deepEqual(cfg.ignored, ['errDict', '雜項']);
   const noKey = await dicts.loadWorkbookConfig(await xlsx.open(await xlsx.addSheets(base, [{ name: 'info', rows: [['項目', ''], ['密鑰', ''], ['單行字數上限', ''], ['單格字數上限', ''], ['行數一致', '']] }])));
   assert.equal(noKey.info.invalid, '');
-  assert.deepEqual(noKey.warnings, []);
 });
 
 test('xlsx: patchCols 一次寫回多列，其他格不變', async () => {
@@ -532,7 +530,6 @@ test('checker: 控制碼和注音標記的識別；清理後的文字用來算�
   assert.equal(checker.sameKey('#Color[23]\u3000あ\nい'), checker.sameKey('あい'));
   assert.equal(checker.sameKey('#Ruby[町,マチ]へ'), checker.sameKey("[町'まち]へ"));
   assert.notEqual(checker.sameKey('「あい」'), checker.sameKey('あい'));
-  assert.equal(checker.looseKey('「あい」'), checker.looseKey('【あ\u3000い】'));
   assert.equal(tm.norm('#Color[23]「あ\nい」'), tm.norm('あい'));
   // 字數：控制碼不算，注音只算本體；原文譯文同一套算法
   assert.equal(checker.textWidth('#Color[23]甲乙#Ruby[城郊,Hazure]'), 4);

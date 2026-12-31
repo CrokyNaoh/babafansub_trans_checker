@@ -5,7 +5,11 @@
   const X = BC.xlsx, store = BC.store;
   const ALL = '\u0000all';
   const ALL_MAX = 1000;   // 整份表格不到這麼多行，導入時才提供「全部」
-  const field = (label, control, hint) => h('label', { class: 'field' }, h('span', null, label), control, hint ? h('small', null, hint) : null);
+  const field = (label, control) => h('label', { class: 'field' }, h('span', null, label), control);
+  const li = (...t) => h('li', null, t);
+  const at = (r, c) => (c >= 0 ? r.c[c] || '' : '');   // 表格裡某一行的某一列；沒有這一列時是空的
+  const sheetSelect = (wb) => h('select', null, wb.sheets.map((s, i) => h('option', { value: String(i) }, s.name)));
+  const SAME_COL = '原文列和譯文列不能是同一列';
 
   function colSelect(header, value, allowNone) {
     const n = Math.max(header.length, value + 1, 2);
@@ -16,11 +20,12 @@
   }
 
   // ---------- 導入 ----------
-  // 項目設置、術語、錯詞庫都來自表格的 info 頁簽，使用者只需要選自己的顏色。
+  // 項目設置來自表格的 info 頁簽，術語和錯詞庫照它寫的項目、密鑰向雲後台獲取；
+  // 使用者只需要選自己的顏色和現在的階段（初翻另可選還沒翻譯的格子怎麼顯示）。
   async function importWizard() {
     // 存檔文件夾要先準備好：進度和表格副本都存在那裡
     const wd = BC.workdir;
-    if (!wd.supported) throw new Error('這個瀏覽器不能用，請改用新版本的 Chrome 或 Edge 打開。');
+    if (!wd.supported) throw new Error(BC.ui.UNSUPPORTED);
     if (!wd.ready()) {
       if (await BC.app.ensureWorkDir()) { await BC.app.afterWorkDir(); toast('存檔文件夾已就緒，請再點一次「導入 Excel」'); }
       return;
@@ -41,7 +46,7 @@
     const content = cfg.sheets.map((x) => x.idx);
     if (!content.length) throw new Error('這個文件裡沒有符合標準格式的待翻譯頁簽（表頭需要有「日本語原文」和「繁中翻譯」）');
     let sheetIdx = content[0];
-    let rows = [], header = [], cols = null, chosen, loading = false;
+    let rows = [], header = [], cols = null, chosen;
     const base = file.name.replace(/\.xlsx$/i, '');
     const selSheet = h('select', null, content.map((i) => h('option', { value: String(i) }, wb.sheets[i].name)));
     const colBox = h('div', { class: 'cols' });
@@ -49,14 +54,15 @@
     const info = h('div', { class: 'muted' });
     let selJa, selZh, selColor;
 
+    const countRows = (ji) => rows.slice(1).filter((r) => r.c[ji]).length;   // 原文不是空的行數
+
     function renderColors() {
       chips.textContent = '';
       chosen = undefined;
       const ci = +selColor.value, ji = +selJa.value;
-      hasColors = false; allBtn = null;
       // 統一用的表格：就是要看所有顏色的行，不用選
       if (unifyTable) { chosen = ALL; info.textContent = ''; return; }
-      if (ci < 0) { chosen = ALL; info.textContent = '這份表格沒有分配顏色，將加載全部 ' + rows.slice(1).filter((r) => r.c[ji]).length + ' 行'; return; }
+      if (ci < 0) { chosen = ALL; info.textContent = '這份表格沒有分配顏色，將加載全部 ' + countRows(ji) + ' 行'; return; }
       const counts = new Map();
       for (const r of rows.slice(1)) if (r.c[ji]) counts.set(r.c[ci] || '', (counts.get(r.c[ci] || '') || 0) + 1);
       const pick = (value, btn) => {
@@ -72,26 +78,12 @@
       }
       // 「全部」只在整份不到一千行的小表格裡提供：大表格一個人不會翻全部，一次加載幾萬行也很慢
       const total = [...counts.values()].reduce((n, v) => n + v, 0);
-      allBtn = null;
-      allSmall = total < ALL_MAX;
-      hasColors = true;
-      info.textContent = '請點擊自己負責的顏色';
-      syncAll();
-    }
-    let allBtn = null, allSmall = false, hasColors = false;
-    /** 「全部」這個選項要不要出現：該出現時才建出來，不該出現時拿掉（正選著它就取消） */
-    function syncAll() {
-      if (!hasColors) return;
-      const want = allSmall;
-      if (want && !allBtn) {
+      if (total < ALL_MAX) {
         const b = h('button', { type: 'button', class: 'chip-btn' }, '全部');
-        b.addEventListener('click', () => { chosen = ALL; for (const x of chips.children) x.classList.toggle('on', x === b); info.textContent = ''; });
-        allBtn = b;
+        b.addEventListener('click', () => pick(ALL, b));
         chips.append(b);
-      } else if (!want && allBtn) {
-        allBtn.remove(); allBtn = null;
-        if (chosen === ALL) { chosen = undefined; info.textContent = '請點擊自己負責的顏色'; }
       }
+      info.textContent = '請點擊自己負責的顏色';
     }
 
     // 階段：不設默認值，必須自己選
@@ -105,7 +97,6 @@
     let unifyTable = false;
     const colorField = h('div', { class: 'field' }), stageField = h('div', { class: 'field' }), unifyLine = h('div', { class: 'field', id: 'unify-line', hidden: true });
     function detectUnify() {
-      const at = (r, c) => (c >= 0 ? r.c[c] || '' : '');
       unifyTable = !!cols && cols.review >= 0 && rows.slice(1).some((r) => at(r, cols.review) !== '');
     }
     function renderStages() {
@@ -115,7 +106,7 @@
       if (unifyTable) {
         const ji = +selJa.value;
         unifyLine.textContent = '';
-        unifyLine.append(h('span', null, '統一用的表格'), h('div', null, '全部顏色，共 ' + rows.slice(1).filter((r) => r.c[ji]).length + ' 行。'));
+        unifyLine.append(h('span', null, '統一用的表格'), h('div', null, '全部顏色，共 ' + countRows(ji) + ' 行。'));
       }
       stageChips.textContent = '';
       for (const [value, label] of STAGES) {
@@ -130,7 +121,7 @@
       ghostBox.hidden = stage !== 'first';
     }
 
-    async function loadSheet() {
+    function loadSheet() {
       rows = cfg.sheets.find((x) => x.idx === sheetIdx).rows;
       header = rows.length ? rows[0].c : [];
       cols = BC.dicts.detectCols(header);
@@ -140,19 +131,16 @@
       for (const s of [selJa, selColor]) s.addEventListener('change', () => { renderColors(); renderStages(); });
       detectUnify();
       colBox.textContent = '';
-      // 表頭符合約定時不需要使用者確認列，直接隱藏
-      colBox.hidden = cols.named && cols.color >= 0;   // 顏色列認不出來時也要讓使用者自己指定
-      colBox.append(h('div', { class: 'warn' }, cols.named ? '沒有認出顏色（分配）列，請在下面指定。' : '表頭和約定的名稱不同，請確認下面的列是否正確。'),
+      // 只有顏色列認不出來時才顯示列的選擇，讓使用者自己指定
+      colBox.hidden = cols.color >= 0;
+      colBox.append(h('div', { class: 'warn' }, '沒有認出顏色（分配）列，請在下面指定。'),
         field('原文列', selJa), field('譯文列', selZh), field('顏色（分配）列', selColor));
       renderColors();
       renderStages();
     }
     selSheet.value = String(sheetIdx);
-    selSheet.addEventListener('change', guard(async () => {
-      loading = true;
-      try { sheetIdx = +selSheet.value; await loadSheet(); } finally { loading = false; }
-    }));
-    await loadSheet();
+    selSheet.addEventListener('change', guard(() => { sheetIdx = +selSheet.value; loadSheet(); }));
+    loadSheet();
 
     const ghostChips = h('div', { class: 'chips' });
     for (const [value, label] of [[false, '留空'], [true, '顯示原文']]) {
@@ -166,15 +154,14 @@
     renderStages();
 
     let busy = false;
-    const start = (useDisk) => async (close) => {
+    const start = async (close) => {
       if (busy) return;   // 連點兩次只處理一次
       busy = true;
-      try { await begin(useDisk, close); } finally { busy = false; }
+      try { await begin(close); } finally { busy = false; }
     };
-    const begin = async (useDisk, close) => {
-      if (loading) throw new Error('工作表還在讀取中，請稍候再按');
+    const begin = async (close) => {
       const ja = +selJa.value, zh = +selZh.value, ci = +selColor.value;
-      if (ja === zh) throw new Error('原文列和譯文列不能是同一列');
+      if (ja === zh) throw new Error(SAME_COL);
       if (chosen === undefined) throw new Error('請先點擊自己負責的顏色');
       if (!stage) throw new Error('請先選擇現在的階段');
       const stageName = BC.app.STAGE_NAME[stage];
@@ -183,11 +170,8 @@
       // 拿來導入的常常是上一個人用本工具導出的文件：把文件名結尾那段導出時加的後綴去掉再當表格名，不然每過一手就長一段
       const table = BC.dicts.tableName(base, chosen === ALL ? '' : chosen);
       const name = (chosen === ALL ? table + sheetPart : table + sheetPart + '・' + (chosen || '未分配')) + '・' + stageName;
-      let handle = null;
-      if (useDisk) {
-        // 存檔文件夾裡已經有這份稿件的進度（同一份表格、同樣的顏色和階段）：不能拿新的空稿去蓋掉它
-        if (await wd.used(name)) throw new Error('這份已經導入過了，請在「我的稿件」裡打開。要重新開始請聯絡負責人。');
-      }
+      // 存檔文件夾裡已經有這份稿件的進度（同一份表格、同樣的顏色和階段）：不能拿新的空稿去蓋掉它
+      if (await wd.used(name)) throw new Error('這份已經導入過了，請在「我的稿件」裡打開。要重新開始請聯絡負責人。');
       // 問雲後台的這幾秒擋住界面：不然這時改選別的顏色、階段，稿件名和裡面的內容會對不上
       let denied = false;
       const unblock = BC.ui.busy('正在導入…');
@@ -195,7 +179,6 @@
       if (denied) { console.error('雲後台不認這份表格的項目或密鑰，沒有導入'); throw new Error(BC.app.DENIED); }
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const list = [];
-      const at = (r, c) => (c >= 0 ? r.c[c] || '' : '');
       for (const r of rows.slice(1)) {
         const j = at(r, ja), z = at(r, zh);
         if (j === '') continue;
@@ -215,7 +198,7 @@
         });
       }
       if (!list.length) throw new Error('沒有符合條件的行，請確認列和顏色');
-      if (useDisk) handle = await wd.csv(name, true);   // 到這裡才建文件：前面出錯不會留下空文件
+      const handle = await wd.csv(name, true);   // 到這裡才建文件：前面出錯不會留下空文件
       const now = Date.now();
       await store.createProject({
         id, name, fileName: table + '.xlsx', sheetIdx, sheetName: wb.sheets[sheetIdx].name,
@@ -223,12 +206,10 @@
         color: chosen === ALL ? null : chosen, stage, ghost: stage === 'first' && ghost,
         remote: { project: cfg.info.project, code: cfg.info.code }, limit: cfg.info.limit, lineLimit: cfg.info.lineLimit, sameLines: cfg.info.sameLines,
         rev: 0, created: now,
-      }, buf, list, null);
-      if (handle) {
-        await store.put('kv', handle, 'fileHandle:' + id);
-        // 表格存一份副本到存檔文件夾，之後導出不用再找原來的文件。存不成不影響翻譯，導出時會請使用者選
-        try { await wd.saveSource(name, buf, BC.ui.stamp()); } catch (e) { console.error('表格副本寫入失敗', e); toast('表格副本沒存成，翻譯不受影響；導出時可能要再選一次原表格。', 'error'); }
-      }
+      }, buf, list);
+      await store.put('kv', handle, 'fileHandle:' + id);
+      // 表格存一份副本到存檔文件夾，之後導出不用再找原來的文件。存不成不影響翻譯，導出時會請使用者選
+      try { await wd.saveSource(name, buf); } catch (e) { console.error('表格副本寫入失敗', e); toast('表格副本沒存成，翻譯不受影響；導出時可能要再選一次原表格。', 'error'); }
       close();
       await BC.app.openProject(id);
       const locked = list.filter((x) => x.lock).length;
@@ -240,9 +221,8 @@
       colBox,
       colorField, stageField, unifyLine,
       ghostBox,
-      cfg.warnings.map((w) => h('div', { class: 'warn' }, w)),
       h('div', { class: 'muted' }, '進度自動保存到存檔文件夾「' + wd.state().name + '」。裡面的文件請不要改名、刪除或用 Excel 修改。')
-    ), [{ text: '開始翻譯', primary: true, onclick: start(true) }]);
+    ), [{ text: '開始翻譯', primary: true, onclick: start }]);
   }
 
   // ---------- 稿件清單 ----------
@@ -251,11 +231,11 @@
     const box = h('div', { class: 'list' });
     const d = dialog('我的稿件', box, [{ text: '導入新的 Excel', primary: true, onclick: async (close) => { close(); await importWizard(); } }]);
     const again = async () => { d.close(); await projects(); };
-    const undoBtn = () => h('button', { onclick: guard(async () => { d.close(); await restorePoints(); }) }, '退回較早的版本');
-    // 正開著的稿件沒有列在下面時（進度存在別的文件夾、文件夾還沒允許或讀不到）單獨列一行：退回較早的版本要一直有入口
+    const restoreBtn = () => h('button', { onclick: guard(async () => { d.close(); await restorePoints(); }) }, '退回較早的版本');
     // 目前打開的那一份：不用牌子，整行左邊一條色條加淡底色，右側按鈕旁邊寫「目前打開」。階段另有自己的彩色牌子
     const nowText = () => h('span', { class: 'cur-text' }, h('i'), '目前打開');
-    const lone = () => (A.S.proj ? h('div', { class: 'item cur' }, h('div', null, h('b', null, A.S.proj.name), A.stageBadge(A.S.proj.stage), h('div', { class: 'muted' }, '進度文件不在這個存檔文件夾裡，或還讀不到')), nowText(), undoBtn()) : '');
+    // 正開著的稿件沒有列在下面時（進度存在別的文件夾、文件夾還沒允許或讀不到）單獨列一行：退回較早的版本要一直有入口
+    const lone = () => (A.S.proj ? h('div', { class: 'item cur' }, h('div', null, h('b', null, A.S.proj.name), A.stageBadge(A.S.proj.stage), h('div', { class: 'muted' }, '進度文件不在這個存檔文件夾裡，或還讀不到')), nowText(), restoreBtn()) : '');
     // 第一行：存檔文件夾。所有稿件都存在這裡
     box.append(h('div', { class: 'wd-row' },
       h('span', null, st.has ? '存檔文件夾：' + st.name : '還沒有選擇存檔文件夾'),
@@ -285,7 +265,7 @@
       box.append(h('div', { class: 'item' + (current ? ' cur' : '') },
         h('div', null, h('b', null, it.name), who ? A.stageBadge(who.stage) : null, h('div', { class: 'muted' }, facts)),
         current ? nowText() : null,
-        current ? undoBtn() : null,
+        current ? restoreBtn() : null,
         who && !current ? h('button', { onclick: guard(async () => { d.close(); await A.openFromHandle(it.handle); }) }, '打開') : null));
     }
     if (!listed) box.firstElementChild.after(lone());
@@ -317,9 +297,9 @@
     const t = S.terms, C = S.C;
     // 項目非法：只說這一句，不列任何內容，也不給更新
     if (S.denied || !A.remote()) { dialog('詞庫', h('div', { class: 'form' }, h('div', null, A.DENIED)), []); return; }
-    dialog('詞庫', h('div', { class: 'form' },
+    const d = dialog('詞庫', h('div', { class: 'form' },
       line('術語', t ? t.list.length + ' 條，' + fmtTime(t.time) + ' 獲取' : '尚未獲取'),
-      line('我的本地術語', h('span', null, BC.myterms.alive(S.mine).length + ' 條　', h('button', { class: 'link', type: 'button', onclick: () => { document.querySelector('dialog[open] .dlg-head .x').click(); myTerms(); } }, '查看和修改'))),
+      line('我的本地術語', h('span', null, BC.myterms.alive(S.mine).length + ' 條　', h('button', { class: 'link', type: 'button', onclick: () => { d.close(); myTerms(); } }, '查看和修改'))),
       line('錯詞庫', S.errDict ? '版本 ' + (S.errDict.version || '—') + '：錯詞 ' + C.err.length + ' 條、易錯字 ' + C.warn.length + ' 組，' + fmtTime(S.errMeta.time) + ' 獲取' : '尚未獲取'),
       line('單行字數上限', S.proj.lineLimit ? S.proj.lineLimit + ' 字' : '不限'),
       line('單格字數上限', S.proj.limit ? S.proj.limit + ' 字' : '不限'),
@@ -337,8 +317,8 @@
   // ---------- 記憶庫 ----------
   async function pairsFromXlsx(file) {
     const wb = await X.open(await file.arrayBuffer());
-    return new Promise((resolve, reject) => {
-      const selSheet = h('select', null, wb.sheets.map((s, i) => h('option', { value: String(i) }, s.name)));
+    return new Promise((resolve) => {
+      const selSheet = sheetSelect(wb);
       const box = h('div', { class: 'cols' });
       let rows = [], selJa, selZh;
       const load = guard(async () => {
@@ -353,15 +333,13 @@
       load();
       const d = dialog('導入記憶庫：' + file.name, h('div', { class: 'form' }, field('工作表', selSheet), box), [{ text: '導入', primary: true, onclick: (close) => {
         const ja = +selJa.value, zh = +selZh.value;
-        if (ja === zh) throw new Error('原文列和譯文列不能是同一列');
+        if (ja === zh) throw new Error(SAME_COL);
         const pairs = [];
         for (const r of rows.slice(1)) if (r.c[ja] && r.c[zh]) pairs.push([r.c[ja], r.c[zh]]);
         close();
         resolve(pairs);
       } }]);
       d.el.addEventListener('close', () => resolve(null));
-      d.el.querySelector('.x').addEventListener('click', () => resolve(null));
-      void reject;
     });
   }
 
@@ -398,7 +376,7 @@
     const file = await pickFile('.xlsx');
     if (!file) return;
     const wb = await X.open(await file.arrayBuffer());
-    const selSheet = h('select', null, wb.sheets.map((s, i) => h('option', { value: String(i) }, s.name)));
+    const selSheet = sheetSelect(wb);
     selSheet.value = String(Math.min(S.proj.sheetIdx, wb.sheets.length - 1));
     const box = h('div', { class: 'cols' });
     let rows = [], selCol;
@@ -467,6 +445,7 @@
       box.textContent = '';
       if (!list.length) { box.append(h('div', { class: 'muted' }, '還沒有本地術語。翻譯時在右側「術語」旁點「新增本地術語」。')); return; }
       for (const t of list) {
+        const live = () => M.alive(A.S.mine).find((x) => x.id === t.id);   // 這一條現在存著的樣子
         const theirs = S.mineConflicts && S.mineConflicts.get(t.id);
         const inZh = h('input', { type: 'text', maxlength: String(M.MAX_ZH), 'aria-label': t.ja + ' 的翻譯' });
         inZh.value = t.zh;
@@ -481,12 +460,12 @@
         inZh.addEventListener('change', async () => {
           try {
             await A.mineUpdate(t.id, inZh.value);
-            const now = M.alive(A.S.mine).find((x) => x.id === t.id);
+            const now = live();
             if (!now) { paint(); return; }   // 改成和統一表一樣：這一條已經自動移除
             inZh.value = now.zh;
             show(now, A.S.mineConflicts && A.S.mineConflicts.get(t.id));
           } catch (e) {
-            const cur = M.alive(A.S.mine).find((x) => x.id === t.id);
+            const cur = live();
             inZh.value = cur ? cur.zh : t.zh;   // 沒存成（例如改成了空的）：框裡放回實際存著的翻譯
             toast(BC.ui.explain(e), 'error');
           }
@@ -494,7 +473,7 @@
         box.append(h('div', { class: 'item mt' },
           h('div', null, h('b', { lang: 'ja' }, t.ja), meta, clash),
           inZh,
-          h('button', { class: 'danger', onclick: guard(async () => { const cur = M.alive(A.S.mine).find((x) => x.id === t.id) || t; if (!confirm('刪除「' + cur.ja + ' → ' + cur.zh + '」這條本地術語嗎？')) return; await A.mineRemove(t.id); paint(); }) }, '刪除')));
+          h('button', { class: 'danger', onclick: guard(async () => { const cur = live() || t; if (!confirm('刪除「' + cur.ja + ' → ' + cur.zh + '」這條本地術語嗎？')) return; await A.mineRemove(t.id); paint(); }) }, '刪除')));
       }
     };
     paint();
@@ -525,7 +504,9 @@
     box.append(h('div', { class: 'item' }, h('div', null, h('b', null, '目前的狀態'), h('div', { class: 'muted' }, '已譯 ' + A.S.rows.filter((r) => r.zh).length + ' 行'))));
     if (!list.length) box.append(h('div', { class: 'muted' }, '還沒有還原點'));
     list.forEach((snap) => {
-      box.append(h('div', { class: 'item' }, h('div', null, h('b', null, BC.ui.fmtWhen(snap.t)), h('div', { class: 'muted' }, '已譯 ' + snap.done + ' 行，' + (snap.zh.length === A.S.rows.length ? (differs(snap) ? '和現在有 ' + differs(snap) + ' 行譯文不同' : '譯文和現在相同') : '行數和現在對不上') + (snap.safe ? '（大改動前自動留的）' : ''))),
+      const n = snap.zh.length === A.S.rows.length ? differs(snap) : null;   // null：行數對不上，沒法比
+      const compared = n === null ? '行數和現在對不上' : n ? '和現在有 ' + n + ' 行譯文不同' : '譯文和現在相同';
+      box.append(h('div', { class: 'item' }, h('div', null, h('b', null, BC.ui.fmtWhen(snap.t)), h('div', { class: 'muted' }, '已譯 ' + snap.done + ' 行，' + compared + (snap.safe ? '（大改動前自動留的）' : ''))),
         h('button', { onclick: guard(async () => {
           if (!confirm('確定退回到 ' + fmtTime(snap.t) + ' 的狀態嗎？\n在那之後的修改會被替換；退回前會先替目前的狀態留一個還原點，可以再退回來。')) return;
           const n = await A.restoreSnapshot(snap);
@@ -537,10 +518,9 @@
 
   /**
    * 「換電腦接著翻」的說明。工具自己不做同步：進度都在存檔文件夾裡，使用者把這個文件夾放進會自動同步的網盤目錄即可。
-   * 不寫死某一家網盤（有的組員用不了 OneDrive）。入口在首頁存檔文件夾那一行和使用說明裡
+   * 不寫死某一家網盤（有的組員用不了 OneDrive）。入口在首頁存檔文件夾那一行、「我的稿件」和使用說明裡
    */
   function syncGuide() {
-    const li = (...t) => h('li', null, t);
     dialog('換電腦接著翻', h('div', { class: 'help', id: 'sync-guide' },
       h('p', null, '進度都保存在你選的存檔文件夾裡。把這個文件夾放進會自動同步的網盤目錄（OneDrive、堅果雲這類帶「同步文件夾」的網盤），另一台電腦上就能接著翻，不用拷文件。'),
       h('h4', null, '怎麼設（每台電腦做一次）'),
@@ -564,7 +544,13 @@
   }
 
   function help() {
-    const li = (...t) => h('li', null, t);
+    // 引號對調的個人開關：雙引號要按 Shift，容易按錯的人可以改成單引號鍵打「」。記在這個瀏覽器裡，只對自己生效，所以放在說明這一行旁邊、不佔界面
+    const quoteSwitch = () => {
+      const on = () => BC.ui.pref('quote-swap');
+      const sw = h('button', { type: 'button', class: 'set-sw' + (on() ? ' on' : ''), id: 'set-quote-swap', role: 'switch', 'aria-checked': String(on()), title: '打開後：打 ‘ ’ 換成「」，打 “ ” 換成『』' }, h('i', { class: 'sw' }), h('span', null, '對調：單引號鍵打「」'));
+      sw.addEventListener('click', () => { BC.ui.setPref('quote-swap', !on()); sw.classList.toggle('on', on()); sw.setAttribute('aria-checked', String(on())); });
+      return sw;
+    };
     const KEYS = [
       ['Enter／Shift+Enter', '下一行／上一行（和 Excel 一樣；Tab／Shift+Tab、Alt+↓／Alt+↑ 也可以）'],
       ['Alt+Enter', '格內換行'],
@@ -576,10 +562,10 @@
       ['Ctrl+G', '跳到指定的行'],
       ['Ctrl+S', '立即保存'],
       ['Ctrl+Z／Ctrl+Y', '撤銷／前進：剛才在這一格裡的修改（離開過就用「歷史版本」），或剛貼入的多行。上方有同樣作用的按鈕'],
-      ['按住 Shift 點另一行', '選中連續的幾行（也可以在行號上拖）。Ctrl+C 複製這幾行的譯文，Esc 取消'],
+      ['在譯文格裡按住鼠標拖到別的行', '選中連續的幾行（也可以點一行，再按住 Shift 點另一行）。Ctrl+C 複製這幾行的譯文，Esc 取消'],
       ['Ctrl+V', '剪貼板裡是從表格複製的一列時：從這一行開始，往下一行貼一格'],
       ['連打兩個半角空格', '自動換成一個全角空格'],
-      ['打中文引號 “ ” ‘ ’', '自動換成 「 」 『 』（英文引號、粘貼進來的不換）'],
+      ['打中文引號 “ ” ‘ ’', ['自動換成 「 」 『 』（英文引號、粘貼進來的不換）。', quoteSwitch()]],
       ['Ctrl+Enter', '在灰色原文的格子裡：直接採用原文，並到下一行（加 Shift 是到上一行）。其他格子裡只是到下一行'],
     ];
     const guide = h('div', { class: 'help', id: 'help-guide' },
@@ -612,7 +598,7 @@
       h('ul', null,
         li('派發時標了「回看去抄作業」的行：初翻和校對階段變灰、鎖定、不算進度，回看時再處理；「回看去貼答案」的行照常翻譯。標記可能不齊，以線上的統一表為準；誤標的可以解鎖後照常翻譯（進度仍按標記計算）。進度欄「跳到」裡的「抄作業」「貼答案」可以逐處跳過去看。'),
         li('抄作業：在統一表裡複製那一段譯文（只選譯文一列），回到這裡點這一段的第一行，按 Ctrl+V，會逐行往下貼。要蓋掉已有的譯文、改到鎖定的行時會先問；貼錯了按 Ctrl+Z 整批撤回。'),
-        li('貼答案：點這一段的第一行，按住 Shift 點最後一行，Ctrl+C 複製，再貼到統一表的譯文列。'),
+        li('貼答案：在譯文列從這一段的第一行拖到最後一行（段落很長時：點第一行，再按住 Shift 點最後一行），Ctrl+C 複製，再貼到統一表的譯文列。'),
         li('備註寫在右側面板，行上會出現氣泡圖標；「查找替換」可以選在備註裡查找，篩選可以只看有備註的行。導出時寫進表格的「備註」列，負責人和搭檔都看得到。'),
         li('只想找回某一行以前的譯文：右側「歷史版本」裡點「顯示歷史版本」，可以逐條還原。'),
         li('原文相同、譯文不同時，原文右邊的狀態列會有藍色的三角感歎號，右側列出其他幾行，可以跳過去或套用。')),
@@ -654,5 +640,5 @@
     dialog('使用說明', h('div', null, h('div', { class: 'help-tabs' }, tabs.map((t) => t.btn)), guide, log), []);
   }
 
-  BC.dialogs = { importWizard, projects, dicts, tm, reference, addTerm, myTerms, exportMenu, help, syncGuide };
+  BC.dialogs = { importWizard, projects, dicts, tm, reference, addTerm, exportMenu, help, syncGuide };
 })(globalThis.BC = globalThis.BC || {});

@@ -2,7 +2,6 @@
 // 需要 Chrome / Edge 的 File System Access API；寫入時瀏覽器會先寫暫存文件再替換，不會留下寫到一半的文件。
 (function (BC) {
   'use strict';
-  const TYPES = [{ description: '霸霸譯稿台進度文件（CSV）', accept: { 'text/csv': ['.csv'] } }];
   // 表頭名稱 → 行的屬性。讀取時按表頭名稱對應，所以列的先後順序可以變，舊版少幾列也讀得進來。
   const COLS = [
     ['行號', 'r'], ['路線', 'file'], ['標籤', 'tag'], ['重複標記', 'dup'], ['原文', 'ja'], ['譯文', 'zh'], ['備註', 'note'],
@@ -11,7 +10,6 @@
   const TEXT = ['file', 'tag', 'dup', 'ja', 'zh', 'note', 'zh0', 'v3', 'v2', 'v1', 'note0', 'ref', 'color'];
   const META = 'BabaCAT:';
   const supported = typeof window !== 'undefined' && !!window.showSaveFilePicker && !!window.showOpenFilePicker && BC.zip.supported;
-  const cancelled = (e) => e && e.name === 'AbortError';
 
   const quote = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
 
@@ -52,6 +50,9 @@
     return rows;
   }
 
+  /** 表頭裡記稿件設置的那一格，去掉前綴後的 JSON 文字；沒有這一格返回 null */
+  const metaJson = (head) => { const cell = head.find((c) => c.slice(0, META.length) === META); return cell === undefined ? null : cell.slice(META.length); };
+
   /** 進度文件讀不出來：使用者只看到一句，具體原因寫進 console */
   const damaged = (why) => { console.warn(why); return new Error('進度文件壞了（可能被別的程序改過），請聯絡負責人。'); };
 
@@ -59,10 +60,10 @@
   function fromCsv(text) {
     const table = parseCsv(text);
     const head = table[0] || [];
-    const metaCell = head.find((c) => c.slice(0, META.length) === META);
-    if (!metaCell) throw new Error('這不是譯稿台的進度文件。');
+    const json = metaJson(head);
+    if (json === null) throw new Error('這不是譯稿台的進度文件。');
     let meta;
-    try { meta = JSON.parse(metaCell.slice(META.length)); } catch (e) { throw damaged('進度文件的設置損壞，無法讀取'); }
+    try { meta = JSON.parse(json); } catch (e) { throw damaged('進度文件的設置損壞，無法讀取'); }
     if (!meta || !meta.project || !meta.project.id) throw damaged('進度文件的設置不完整，無法讀取');
     const at = {};
     for (const [name, f] of COLS) at[f] = head.indexOf(name);
@@ -83,19 +84,7 @@
     }
     // fields：這份文件實際有哪些列。缺的列（舊版文件，或在 Excel 裡被刪掉）讀進來是空的，調用方不能把它當成「內容被清空」
     const fields = COLS.map((c) => c[1]).filter((f) => at[f] >= 0);
-    return { app: 'BabaCAT', rev: meta.rev || 0, savedAt: meta.savedAt || 0, project: meta.project, rows, fields };
-  }
-
-  /** 讓使用者選擇新進度文件的存放位置；取消時返回 null */
-  async function create(suggestedName) {
-    try { return await window.showSaveFilePicker({ suggestedName, types: TYPES }); }
-    catch (e) { if (cancelled(e)) return null; throw e; }
-  }
-
-  /** 讓使用者選擇既有的進度文件；取消時返回 null */
-  async function pick() {
-    try { const [handle] = await window.showOpenFilePicker({ types: TYPES }); return handle; }
-    catch (e) { if (cancelled(e)) return null; throw e; }
+    return { rev: meta.rev || 0, savedAt: meta.savedAt || 0, project: meta.project, rows, fields };
   }
 
   /** 是否有讀寫權限。ask=true 時會跳出瀏覽器的授權詢問（必須由使用者的點擊觸發）。 */
@@ -135,11 +124,11 @@
     const file = await handle.getFile();
     const bytes = await file.slice(0, 262144).arrayBuffer();
     const head = (parseCsv(new TextDecoder('utf-8').decode(bytes))[0]) || [];
-    const metaCell = head.find((c) => c.slice(0, META.length) === META);
-    if (!metaCell) return null;
-    try { const meta = JSON.parse(metaCell.slice(META.length)); return meta && meta.project && meta.project.id ? { id: meta.project.id, name: meta.project.name, savedAt: meta.savedAt || 0, done: meta.done, seen: meta.seen, total: meta.total, stage: meta.project.stage || 'first' } : null; }
+    const json = metaJson(head);
+    if (json === null) return null;
+    try { const meta = JSON.parse(json); return meta && meta.project && meta.project.id ? { id: meta.project.id, done: meta.done, seen: meta.seen, total: meta.total, stage: meta.project.stage || 'first' } : null; }
     catch (e) { return null; }
   }
 
-  BC.disk = { supported, create, pick, permission, write, read, peek, mtime, toCsv, fromCsv, parseCsv };
+  BC.disk = { supported, permission, write, read, peek, mtime, toCsv, fromCsv, parseCsv };
 })(globalThis.BC = globalThis.BC || {});

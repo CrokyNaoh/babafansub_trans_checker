@@ -77,7 +77,7 @@
       const data = raw(name);
       return e.method === 0 ? data : inflateRaw(data);
     }
-    return { entries, has: (n) => byName.has(n), raw, get };
+    return { entries, raw, get };
   }
 
   /**

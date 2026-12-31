@@ -22,7 +22,7 @@
     return section(['術語', addBtn],
       terms.map((t) => h('div', { class: 'term' + (t.used === false ? ' miss' : '') },
         h('span', { class: 'term-ja', lang: 'ja' }, t.ja),
-        h('span', { class: 'term-zh' }, t.zh.map((z, k) => [k ? ' / ' : '', btn('link', z, () => BC.grid.insertAtCaret(row, z), '插入到光標位置（用鍵盤選：Ctrl+Shift+L）'), (t.mineZh || []).includes(z) ? h('i', { class: 'mine-mark', title: '本地術語' }) : null])),
+        h('span', { class: 'term-zh' }, t.zh.map((z, k) => [k ? ' / ' : '', btn('link', z, () => BC.grid.insertAtCaret(row, z), '插入到光標位置（用鍵盤選：Ctrl+Shift+L）'), t.mineZh.includes(z) ? BC.ui.mineMark() : null])),
         t.note ? h('span', { class: 'note' }, t.note) : null,
         t.used === false ? h('span', { class: 'flag' }, '術語沒照用') : null
       )),
@@ -37,15 +37,14 @@
       if (m.type !== 'err' || seen.has(m.word)) continue;
       seen.add(m.word);
       items.push(h('div', { class: 'issue err' }, m.tip,
-        row.lock ? null : m.choices.map((c) => btn('mini', '改為「' + c + '」', () => BC.grid.setZh(row, row.zh.split(m.word).join(c))))));
+        row.lock ? null : m.choices.map((c) => btn('mini', '改為「' + c + '」', () => BC.grid.fixAll(row, m.word, c)))));
     }
     if (row.zm.some((m) => m.type === 'kana')) items.push(h('div', { class: 'issue err' }, '殘留假名'));
     for (const f of row.fmt) items.push(h('div', { class: 'issue fmt' }, f));
-    for (const f of row.codeErr || []) items.push(h('div', { class: 'issue fmt' }, f));
+    for (const f of row.codeErr) items.push(h('div', { class: 'issue fmt' }, f));
     return items.length ? section('檢查', items) : null;
   }
 
-  /** 稿件裡原文完全相同的其他行：譯文不一樣的排前面並標出 */
   const DUP_KINDS = 8, DUP_ROWS = 6, TODO_ROWS = 10;   // 最多列幾種譯文；一張卡片上最多列幾個行號；沒翻譯的最多列幾個行號
   /**
    * 「原文相同的其他行」按譯文歸組：一種譯文一組（以前一行一張卡片，八行同樣的譯文就是八張一樣的卡片）。
@@ -221,5 +220,5 @@
     if (caret) { const box = el.querySelector('.note-box'); if (box) { box.focus(); box.setSelectionRange(caret[0], caret[1]); } }
   }
 
-  BC.panel = { init(state) { S = state; el = document.getElementById('panel'); render(null); }, setState(state) { S = state; }, render };
+  BC.panel = { init(state) { S = state; el = document.getElementById('panel'); render(null); }, render };
 })(globalThis.BC = globalThis.BC || {});

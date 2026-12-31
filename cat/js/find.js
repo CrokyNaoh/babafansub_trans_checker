@@ -9,7 +9,7 @@
   const text = (row, scope) => (scope === 'note' ? BC.dicts.rowMark(row).rest : row[scope]);
   const isOpen = () => !!bar && !bar.hidden;
   /** 表格被鎖住（進度文件要先處理、正在加載等）時不能改譯文：查找照常，替換不行 */
-  const blocked = () => { if (!$('work').inert) return false; BC.ui.toast('現在不能修改譯文，請先處理表格中間的提示', 'error'); return true; };
+  const blocked = () => { if (!BC.ui.tableLocked()) return false; BC.ui.toast(BC.ui.LOCKED_TEXT, 'error'); return true; };
 
   /** 重新數一遍命中的地方（稿件內容、篩選、要找的字變了都要重數） */
   function collect() {
@@ -18,8 +18,7 @@
     if (!f.q) return;
     for (const row of S.rows) {
       if (row.el.hidden) continue;
-      const t = text(row, f.scope);
-      for (let p = t.indexOf(f.q); p >= 0; p = t.indexOf(f.q, p + f.q.length)) hits.push({ i: row.i, s: p });
+      for (const p of BC.grid.occurrences(text(row, f.scope), f.q)) hits.push({ i: row.i, s: p });
     }
   }
   const at = () => (S.find.cur ? hits.findIndex((x) => x.i === S.find.cur.i && x.s === S.find.cur.s) : -1);
@@ -40,16 +39,14 @@
 
   /** 要找的字或範圍變了：重數，先不跳 */
   function refresh() {
-    clearTimeout(timer);
-    S.find.q = inFind.value;
+    recount();
     S.find.cur = null;
-    collect();
     paint();
   }
 
   /** 跳到下一處（dir = 1）或上一處（dir = -1）。從目前所在的行往後找；到頭了繞回去 */
   function step(dir) {
-    refresh0();
+    recount();
     if (!hits.length) { paint(); return; }
     let k = at();
     if (k < 0) {
@@ -63,7 +60,7 @@
     paint();
   }
   /** 稿件可能在上一次數完之後被改過：跳之前靜靜重數一遍，目前停的那一處不在了就算沒有 */
-  function refresh0() {
+  function recount() {
     clearTimeout(timer);
     S.find.q = inFind.value;
     collect();
@@ -73,7 +70,7 @@
   /** 把目前停在的這一處換掉，然後跳到下一處。還沒停在哪一處時，先跳到第一處讓人看一眼 */
   function replaceOne() {
     if (blocked()) return;
-    refresh0();
+    recount();
     const f = S.find, k = at();
     if (f.scope !== 'zh' || !hits.length) { paint(); return; }
     if (k < 0) { step(1); return; }
@@ -92,13 +89,13 @@
 
   async function replaceAll() {
     if (blocked()) return;
-    refresh0();
+    recount();
     const f = S.find;
     if (f.scope !== 'zh' || !hits.length) { paint(); return; }
-    const c = A.countInZh(f.q, true);
+    const c = A.countInZh(f.q);
     if (!c.cells) { BC.ui.toast('找到的都在鎖定的格子裡，沒有可以替換的', 'error'); return; }
     if (!confirm('把「' + f.q + '」換成「' + inTo.value + '」，會改 ' + c.cells + ' 個格子' + (c.locked ? '（另有 ' + c.locked + ' 個鎖定的格子不改）' : '') + '。確定嗎？')) return;
-    const done = await A.replaceInZh(f.q, inTo.value, true);
+    const done = await A.replaceInZh(f.q, inTo.value);
     BC.ui.toast('已替換 ' + done.hits + ' 處（' + done.cells + ' 個格子）' + (done.locked ? '；' + done.locked + ' 個鎖定的格子沒有改' : '') + '。改錯了可以退回：我的稿件 → 退回較早的版本。');
     f.cur = null;
     collect();
@@ -121,22 +118,22 @@
   function close(toCell) {
     if (!isOpen()) return;
     clearTimeout(timer);   // 剛打完字、還在等著去查的那一次也取消，不然欄收起了高亮又畫出來
-    const at = toCell === true && S.find.scope === 'zh' ? S.find.cur : null, len = S.find.q.length;
+    const hit = toCell === true && S.find.scope === 'zh' ? S.find.cur : null, len = S.find.q.length;
     bar.hidden = true;
     $('btn-find').classList.remove('on');
     S.find.q = '';
     S.find.cur = null;
     hits = [];
     BC.grid.repaintFind();
-    const row = at && S.rows[at.i];
+    const row = hit && S.rows[hit.i];
     if (row && !row.el.hidden) {
       BC.grid.focusRow(row, false);
-      if (row.ta.value === row.zh) row.ta.setSelectionRange(at.s, Math.min(at.s + len, row.zh.length));
+      if (row.ta.value === row.zh) row.ta.setSelectionRange(hit.s, Math.min(hit.s + len, row.zh.length));
     }
   }
   const toggle = () => (isOpen() ? close() : open());
   /** 篩選、稿件內容變了：查找欄開著的話跟著重數 */
-  function sync() { if (isOpen()) { refresh0(); paint(); } }
+  function sync() { if (isOpen()) { recount(); paint(); } }
 
   function init(state, app) {
     S = state; A = app;
@@ -146,10 +143,9 @@
     inFind.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 200); });
     const keys = (ev) => {
       const { code, shiftKey } = ev;
-      const pressed = code === 'Escape' ? 'Escape' : code === 'Enter' || code === 'NumpadEnter' ? 'Enter' : '';
       if (ev.isComposing) return;
-      if (pressed === 'Enter') { ev.preventDefault(); step(shiftKey ? -1 : 1); }
-      if (pressed === 'Escape') { ev.preventDefault(); close(true); }
+      if (code === 'Enter' || code === 'NumpadEnter') { ev.preventDefault(); step(shiftKey ? -1 : 1); }
+      if (code === 'Escape') { ev.preventDefault(); close(true); }
     };
     // 掛在整條查找欄上：焦點在按鈕上時 Esc 也能收起；Enter 只在兩個輸入框裡當「下一處」用（按鈕上的 Enter 是點那個按鈕）
     bar.addEventListener('keydown', (ev) => { if (ev.target === inFind || ev.target === inTo || ev.code === 'Escape') keys(ev); });

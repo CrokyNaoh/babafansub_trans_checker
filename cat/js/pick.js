@@ -1,4 +1,4 @@
-// 光標處的選擇列表：列出這一格原文命中的術語，用鍵盤或鼠標選一個（和 Trados 的 Ctrl+Shift+L 相同）。
+// 光標處的選擇列表：列出這一格原文命中的術語和控制碼，用鍵盤或鼠標選一個（和 Trados 的 Ctrl+Shift+L 相同）。
 // 只負責顯示和選擇；列什麼、選了之後做什麼由調用方決定。
 (function (BC) {
   'use strict';
@@ -19,7 +19,7 @@
   function choose(i) {
     const item = items[i], fn = onPick;
     close();
-    if (item && fn) fn(item, i);
+    fn(item, i);
   }
 
   function mark(i) {
@@ -34,7 +34,7 @@
   }
 
   function create() {
-    el = h('div', { id: 'pick', role: 'listbox', 'aria-label': '這一格的術語', hidden: true });
+    el = h('div', { id: 'pick', role: 'listbox', 'aria-label': '這一格的術語和控制碼', hidden: true });
     document.body.append(el);
     // 點列表以外的地方就關掉；點列表本身時不搶走譯文格的焦點
     document.addEventListener('mousedown', (ev) => {
@@ -49,12 +49,11 @@
   function open(list, at, pick, start) {
     if (!el) create();
     close();
-    if (!list.length) return;
-    items = list.slice();
+    items = list;
     onPick = pick;
     items.forEach((item, i) => {
       const node = h('div', { class: 'pick-item', role: 'option' },
-        h('span', { class: 'pick-ja', lang: 'ja' }, item.ja), h('span', { class: 'pick-zh' }, item.zh, item.mine ? h('i', { class: 'mine-mark', title: '本地術語' }) : null));
+        h('span', { class: 'pick-ja', lang: 'ja' }, item.ja), h('span', { class: 'pick-zh' }, item.zh, item.mine ? BC.ui.mineMark() : null));
       node.addEventListener('mousemove', () => { if (cur !== i) mark(i); });
       node.addEventListener('click', () => choose(i));
       el.append(node);
