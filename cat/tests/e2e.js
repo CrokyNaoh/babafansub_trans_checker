@@ -92,16 +92,17 @@ const log = (...a) => console.log('·', ...a);
   assert.ok(WORD && hitsOf(WORD) > 1, '第 2 行原文要有一個別的行也出現的術語');
   // 統一術語表裡本來就有的詞
   const KNOWN = terms[0];
-  // 初翻用的整份稿件：紅色的第 11、12 行在導入前就有譯文（用來測鎖定）
+  // 初翻用的整份稿件：紅色的第 11、12 行是導入前就填好的話者行、保留原文行（用來測鎖定）
   let redSeen = 0;
   const dispatched = await mk('scenario.xlsx', real.map((c) => {
     const row = [c[0] || '', c[1] || '', c[2] || '', c[3] || '', c[4] || '', '', '', '', ''];
-    if (c[1] === '紅色' && c[4]) { redSeen++; if (redSeen === 11 || redSeen === 12) row[5] = '導入前就有的譯文' + redSeen; }
+    // 默認只鎖標籤是「話者」「保留原文」而且已經有內容的行（帶不帶【】都認）
+    if (c[1] === '紅色' && c[4]) { redSeen++; if (redSeen === 11 || redSeen === 12) { row[5] = '導入前就有的譯文' + redSeen; row[2] = redSeen === 11 ? '【話者】' : '保留原文'; } }
     return row;
   }));
   const red = real.filter((c) => c[1] === '紅色' && c[4]).slice(0, 200);
-  // 初翻（顯示原文）：前兩行有內容；第 5、6 行的原文相同
-  const ghostFile = await mk('ghost.xlsx', red.map((c, k) => [c[0], '紅色', c[2] || '', '', k === 5 ? red[4][4] : c[4], k < 2 ? '已有' + k : '', '', '', '']));
+  // 初翻（顯示原文）：前兩行是填好的保留原文行、話者行（默認鎖定）；第 5、6 行的原文相同
+  const ghostFile = await mk('ghost.xlsx', red.map((c, k) => [c[0], '紅色', k === 0 ? '【保留原文】' : k === 1 ? '話者' : c[2] || '', '', k === 5 ? red[4][4] : c[4], k < 2 ? '已有' + k : '', '', '', '']));
   // 校對：F 是初翻結果；一半的行初翻留檔是空的
   const proofFile = await mk('proof.xlsx', red.map((c, k) => [c[0], '紅色', c[2] || '', '', c[4], '初翻譯文' + k + '。', '', k % 2 ? '初翻譯文' + k + '。' : '', k === 3 ? '導入前的備註' : '']));
   // 回看：H 初翻留檔、F=G 校對後的版本；每 4 行有一行校對改過
@@ -121,6 +122,28 @@ const log = (...a) => console.log('·', ...a);
   log('file:// 頁面讀取指定地址', await page.evaluate(async (u) => { const r = await fetch(u + 'tool/project/demo/k123/errdict'); return r.ok && Object.keys((await r.json()).err).length; }, page_url), '條錯詞');
   log('file:// 打開', await page.evaluate(() => ({ secure: window.isSecureContext, savePicker: !!window.showSaveFilePicker, diskSupported: BC.disk.supported, locks: !!navigator.locks })));
   assert.deepEqual(errors, []);
+
+  // 內核太舊的瀏覽器（能選文件夾，但沒有解壓 Excel 要用的格式）：打開時就說不能用，不讓人走到導入才出錯
+  {
+    const oldCtx = await browser.newContext();
+    const old = await oldCtx.newPage();
+    const oldErrors = [];
+    old.on('pageerror', (e) => oldErrors.push(e.message));
+    await old.addInitScript(() => {
+      const Real = window.DecompressionStream;
+      window.DecompressionStream = function (format) { if (format === 'deflate-raw') throw new TypeError('Unsupported compression format'); return new Real(format); };
+    });
+    await old.goto(file_url);
+    await old.waitForFunction(() => /這個瀏覽器不能用，請改用新版本的 Chrome 或 Edge 打開。/.test(document.getElementById('wd-hint').textContent));
+    assert.equal(await old.isVisible('#wd-hint'), true);
+    assert.equal(await old.isVisible('#btn-workdir'), false, '不能用的瀏覽器不給選存檔文件夾');
+    assert.equal(await old.isVisible('#btn-import2'), false, '不能用的瀏覽器不給導入');
+    assert.deepEqual(await old.evaluate(() => [BC.zip.supported, BC.workdir.supported, BC.disk.supported]), [false, false, false]);
+    assert.deepEqual(oldErrors, []);
+    await old.screenshot({ path: path.join(outDir, 'old_browser.png') });
+    await oldCtx.close();
+    log('舊內核瀏覽器', '打開時就提示不能用');
+  }
 
   // 用瀏覽器的私有文件系統代替系統的文件選擇窗口，走的是同一套讀寫程序
   // 保存間隔在測試裡縮短，流程才跑得完；專門測保存節奏的那一段會臨時換一組（寫在 localStorage 的 test-config）
@@ -2430,23 +2453,29 @@ const log = (...a) => console.log('·', ...a);
     await page.click('#btn-ghost');
     log('不用翻的原文', '光標經過即成為譯文；奇數個省略號、破折號報格式錯誤');
   }
-  // ---------- 標籤列是【話者】的行：校對、回看導入時也鎖上，並直接算看過（初翻照舊：有內容的都鎖） ----------
+  // ---------- 標籤列是「話者」「保留原文」的行（帶不帶【】都認，只認繁體）：每個階段導入時都鎖上；校對、回看直接算看過 ----------
   {
     const f = await mk('speaker.xlsx', [
       ['f', '紅色', '【話者】', '', '玄徳', '玄德', '', '', ''],          // 話者行，譯名已填
       ['f', '紅色', '【話者】', '', '孟徳', '', '', '', ''],              // 話者行，還沒有譯名：不鎖，要人來填
       ['f', '紅色', '玄德', '', '一行目', '初翻稿', '', '', ''],          // 普通的行
       ['f', '紅色', '【話者】玄德', '', '二行目', '初翻稿二', '', '', ''],  // 標籤不是正好【話者】：不算
+      ['f', '紅色', '話者', '', '雲長', '雲長', '', '', ''],              // 不帶【】也認
+      ['f', '紅色', '【保留原文】', '', 'ＡＢＣ', 'ＡＢＣ', '', '', ''],    // 保留原文的行
+      ['f', '紅色', '保留原文', '', 'ＤＥＦ', 'ＤＥＦ', '', '', ''],
+      ['f', '紅色', '【话者】', '', '翼徳', '翼德', '', '', ''],          // 簡體的不認
     ]);
+    const FIX = [true, false, false, false, true, true, true, false];
+    const fixSeen = FIX.map((x) => [x, x]), fixOnly = FIX.map((x) => [x, false]);
     for (const stageName of ['校對', '回看']) {
       await importFile(f, stageName);
-      assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), [[true, true], [false, false], [false, false], [false, false]], stageName + '：只鎖填好譯名的話者行，並算看過');
-      assert.match(await page.textContent('#progress'), /^已看 1 \/ 4（25%）/, stageName + '：話者行不用光標走過就算看過');
+      assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), fixSeen, stageName + '：只鎖填好內容的話者行、保留原文行，並算看過');
+      assert.match(await page.textContent('#progress'), /^已看 4 \/ 8（50%）/, stageName + '：話者行不用光標走過就算看過');
       // 寫進進度文件，重開頁面後鎖定和看過都還在
-      assert.deepEqual(await S(async () => BC.disk.fromCsv(await (await BC.app.S.disk.handle.getFile()).text()).rows.map((r) => [!!r.lock, !!r.seen])), [[true, true], [false, false], [false, false], [false, false]], stageName + '：進度文件裡要有鎖定和看過');
+      assert.deepEqual(await S(async () => BC.disk.fromCsv(await (await BC.app.S.disk.handle.getFile()).text()).rows.map((r) => [!!r.lock, !!r.seen])), fixSeen, stageName + '：進度文件裡要有鎖定和看過');
       await page.reload();
       await page.waitForSelector('#grid .row .c-zh textarea');
-      assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), [[true, true], [false, false], [false, false], [false, false]], stageName + '：重開後還在');
+      assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), fixSeen, stageName + '：重開後還在');
     }
     // 鎖著的話者行改不了；解鎖之後可以改
     await S(() => BC.grid.setZh(BC.app.S.rows[0], '改不動'));
@@ -2454,8 +2483,8 @@ const log = (...a) => console.log('·', ...a);
     await S(() => { const r = BC.app.S.rows[0]; BC.grid.toggleLock(r); BC.grid.setZh(r, '劉備'); });
     assert.equal(await S(() => BC.app.S.rows[0].zh), '劉備');
     await importFile(f, '初翻');
-    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), [[true, false], [false, false], [true, false], [true, false]], '初翻照舊：導入時有內容的都鎖');
-    log('話者行', '校對、回看導入時鎖上並算看過；沒有譯名的、標籤不完全一樣的不鎖；初翻照舊');
+    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => [r.lock, r.seen])), fixOnly, '初翻也一樣：只鎖話者行、保留原文行，別的行有內容也不鎖');
+    log('默認鎖定', '每個階段都只鎖填好內容的話者行、保留原文行（帶不帶【】都認，簡體不認）；校對、回看算看過');
   }
   // ---------- 週報裡的「【待統一】」：抄作業的行還沒有譯文時寫上，每個空著的譯文列都寫 ----------
   {
@@ -2584,6 +2613,198 @@ const log = (...a) => console.log('·', ...a);
     for (let k = 0; k < 2; k++) await page.click('dialog[open] >> nth=-1 >> .dlg-head .x');
     assert.equal(await page.$$eval('dialog[open]', (e) => e.length), 0);
   }
+  // ---------- 術語選擇框記住選到第幾項；撤銷、前進按鈕；多行選中、複製、粘貼 ----------
+  {
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const line = (ja, zh, tag) => ['f', '紅色', tag || '', '', ja, zh || '', '', '', ''];
+    const f = await mk('multi.xlsx', [
+      line('#Name[1]あ#Scale[1.2]い#Wait[3]'), line('玄徳', '玄德', '【話者】'),
+      line('二行目'), line('三行目'), line('四行目', '原有四'), line('五行目'), line('六行目')]);
+    await importFile(f, '初翻');
+    const ta = (i) => rowLoc(i).locator('textarea');
+    const zhs = () => S(() => BC.app.S.rows.map((r) => r.zh));
+    const focusAt = () => S(() => { const el = document.activeElement && document.activeElement.closest('#grid .row'); return el ? +el.dataset.i : -1; });
+    const selRows = () => page.$$eval('#grid .row', (els) => els.map((e, i) => (e.classList.contains('sel') ? i : -1)).filter((i) => i >= 0));
+
+    // 術語選擇框：這一格裡選過一項，再打開就先停在下一項；選到最後一項之後回到第一項；離開這一格就不記
+    await ta(0).click();
+    const seq = [];
+    for (let k = 0; k < 4; k++) {
+      await page.keyboard.press('Control+Shift+L');
+      await page.waitForSelector('#pick:not([hidden])');
+      seq.push(await page.textContent('#pick .pick-item.on .pick-zh'));
+      await page.keyboard.press('Enter');
+    }
+    assert.deepEqual(seq, ['#Name[1]', '#Scale[1.2]', '#Wait[3]', '#Name[1]']);
+    assert.equal((await zhs())[0], '#Name[1]#Scale[1.2]#Wait[3]#Name[1]');
+    await ta(2).click();
+    await ta(0).click();
+    await page.keyboard.press('Control+Shift+L');
+    await page.waitForSelector('#pick:not([hidden])');
+    assert.equal(await page.textContent('#pick .pick-item.on .pick-zh'), '#Name[1]', '換過格子再回來，從第一項開始');
+    await page.keyboard.press('Escape');
+    log('術語選擇框', '同一格裡依次落在下一項，到底回到第一項；離開格子後重新從第一項開始');
+
+    // 撤銷、前進按鈕：和在格子裡按 Ctrl+Z、Ctrl+Y 一樣，點按鈕不把光標帶走
+    await ta(2).click();
+    assert.deepEqual([await page.isDisabled('#btn-undo'), await page.isDisabled('#btn-redo')], [true, true], '剛進格子，沒有可撤銷的');
+    await page.keyboard.type('甲');
+    await page.keyboard.type('乙');
+    assert.deepEqual([await page.isDisabled('#btn-undo'), await page.isDisabled('#btn-redo')], [false, true]);
+    let clicks = 0;
+    while (!(await page.isDisabled('#btn-undo')) && clicks++ < 5) await page.click('#btn-undo');
+    assert.equal((await zhs())[2], '', '按鈕把這一格撤回到進來時的樣子');
+    assert.equal(await focusAt(), 2, '點按鈕之後光標還在這一格');
+    assert.equal(await page.isDisabled('#btn-redo'), false);
+    clicks = 0;
+    while (!(await page.isDisabled('#btn-redo')) && clicks++ < 5) await page.click('#btn-redo');
+    assert.equal((await zhs())[2], '甲乙', '前進按鈕把撤掉的做回來');
+    assert.equal(await page.isDisabled('#btn-undo'), false);
+    // 按鈕撤銷一步、鍵盤重做一步：兩邊數的是同一套
+    await page.click('#btn-undo');
+    await page.keyboard.press('Control+y');
+    assert.equal((await zhs())[2], '甲乙');
+    await ta(5).click();
+    assert.deepEqual([await page.isDisabled('#btn-undo'), await page.isDisabled('#btn-redo')], [true, true], '換了格子：新的一格沒有可撤銷的');
+    log('撤銷、前進按鈕', '效果和 Ctrl+Z、Ctrl+Y 一樣，光標不離開格子');
+
+    // 選中多行：點一格，按住 Shift 點另一格；光標留在原來的格子
+    await S(() => BC.grid.setZh(BC.app.S.rows[3], '第一行\n第二行"引"'));
+    await ta(2).click();
+    await ta(4).click({ modifiers: ['Shift'] });
+    assert.deepEqual(await selRows(), [2, 3, 4]);
+    assert.equal(await focusAt(), 2, '按住 Shift 點別的行，光標不挪過去');
+    await page.screenshot({ path: path.join(outDir, 'multi_select.png') });
+    // 複製：一行一格；格子裡有換行、引號也不會錯位
+    await page.keyboard.press('Control+c');
+    await page.waitForSelector('.toast:has-text("已複製 3 行譯文。")');
+    const clip = await page.evaluate(async () => { const out = {}; for (const item of await navigator.clipboard.read()) for (const t of item.types) out[t] = await (await item.getType(t)).text(); return out; });
+    assert.equal(clip['text/plain'].replace(/\r\n/g, '\n'), '甲乙\n"第一行\n第二行""引"""\n原有四');
+    assert.ok(/第一行<br>第二行"引"/.test(clip['text/html']) && (clip['text/html'].match(/<tr/g) || []).length === 3, clip['text/html']);
+    assert.deepEqual(await S((c) => BC.multi.cellsFrom(c['text/html'], c['text/plain']), clip), { cells: ['甲乙', '第一行\n第二行"引"', '原有四'] }, '自己複製出去的能原樣讀回來');
+    // Esc 取消選中；在行號上拖也能選
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await selRows(), []);
+    const noBox = async (i) => { const b = await rowLoc(i).locator('.c-no').boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+    await page.mouse.move(...(await noBox(2)));
+    await page.mouse.down();
+    await page.mouse.move(...(await noBox(3)));
+    await page.mouse.move(...(await noBox(5)));
+    await page.mouse.up();
+    assert.deepEqual(await selRows(), [2, 3, 4, 5]);
+    // 光標不在輸入框裡時 Esc 也能取消
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await selRows(), [], '在行號上拖選之後按 Esc 取消');
+    // 按住 Shift 點別的行的原文、鎖：只是選多行，目前這一行不換，鎖也不動
+    await ta(2).click();
+    await rowLoc(1).locator('[data-act=lock]').click({ modifiers: ['Shift'] });
+    assert.deepEqual([await selRows(), await S(() => BC.app.S.active.i), await S(() => BC.app.S.rows[1].lock), await focusAt()], [[1, 2], 2, true, 2]);
+    // 用鍵盤走到選中範圍以外：範圍作廢
+    await page.keyboard.press('Enter');
+    assert.deepEqual([await selRows(), await focusAt()], [[], 3]);
+    await ta(2).click();
+    await ta(4).click({ modifiers: ['Shift'] });
+    await rowLoc(6).locator('.c-ja').click();
+    assert.deepEqual(await selRows(), [], '點別處就取消選中');
+    // 剪貼板內容的邊界：空格子寫成 <br> 或只有排版的空白都算空；Excel 的純文字把開頭的引號吃掉時以表格為準
+    assert.deepEqual(await S(() => BC.multi.cellsFrom('<table><tr><td>甲</td></tr><tr><td><br></td></tr><tr><td>\n  乙 \n</td></tr><tr><td>　全角縮進</td></tr></table>', '')), { cells: ['甲', '', '乙', '　全角縮進'] });
+    assert.deepEqual(await S(() => BC.multi.cellsFrom('<html xmlns:x="urn:schemas-microsoft-com:office:excel"><table><tr><td>"啊"</td></tr><tr><td>好</td></tr></table></html>', '"啊"\r\n好\r\n')), { cells: ['"啊"', '好'] });
+
+    // 粘貼：在線表格複製出來的樣子（純文字裡多行的格子沒有引號，靠 HTML 表格分格）
+    const table = (cells, wrap) => (wrap || ['', ''])[0] + '<table><tbody>' + cells.map((c) => '<tr><td>' + c.replace(/\n/g, '<br>') + '</td></tr>').join('') + '</tbody></table>' + (wrap || ['', ''])[1];
+    const paste = (html, plain) => page.evaluate(([h, p]) => { const dt = new DataTransfer(); dt.setData('text/html', h); dt.setData('text/plain', p); const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(ev); return ev.defaultPrevented; }, [html, plain]);
+    const cellsA = ['玄德', '貼一\n貼一下', '貼二', '貼三', '', '貼五', '貼六'];
+    const before = await zhs();
+    await ta(1).click();   // 從鎖定的話者行開始貼：它的內容一樣，不算改動，也不用問
+    assert.equal(await paste(table(cellsA, ['<tdocs>', '</tdocs>']), cellsA.join('\n')), true);
+    await page.waitForSelector('#multi-confirm');
+    assert.equal((await page.textContent('#multi-confirm')).replace(/\s+/g, ''), '從第3行開始貼入，會改動4行。其中3行已有譯文，會被蓋掉。');
+    // 取消：什麼都不改
+    await page.click('dialog .dlg-foot button:has-text("取消")');
+    assert.deepEqual(await zhs(), before);
+    await ta(1).click();
+    await paste(table(cellsA, ['<tdocs>', '</tdocs>']), cellsA.join('\n'));
+    await page.click('dialog .dlg-foot button.primary');
+    await page.waitForSelector('.toast:has-text("已貼入 4 行")');
+    assert.ok((await page.textContent('.toast >> nth=-1')).includes('表格只剩 6 行，後面的 1 格沒有貼。'));
+    const after = [before[0], '玄德', '貼一\n貼一下', '貼二', '貼三', '', '貼五'];
+    assert.deepEqual(await zhs(), after, '空的格子不貼，放不下的不貼');
+    assert.deepEqual(await S(() => BC.app.S.rows.map((r) => r.lock)), [false, true, false, false, false, false, false]);
+    assert.deepEqual(await selRows(), [1, 2, 3, 4, 5, 6], '貼完選中貼的範圍');
+    assert.equal(await page.inputValue('#grid .row:nth-child(4) textarea'), '貼二', '畫出來的格子跟著變');
+    // 整批撤銷、重做：鍵盤和按鈕都可以
+    assert.equal(await page.isDisabled('#btn-undo'), false);
+    await ta(1).focus();
+    await page.keyboard.press('Control+z');
+    await page.waitForSelector('.toast:has-text("已撤回剛才貼入的 4 行。")');
+    assert.deepEqual(await zhs(), before, 'Ctrl+Z 一下撤回整批');
+    assert.deepEqual([await page.isDisabled('#btn-undo'), await page.isDisabled('#btn-redo')], [true, false]);
+    await page.click('#btn-redo');
+    assert.deepEqual(await zhs(), after);
+    await page.click('#btn-undo');
+    assert.deepEqual(await zhs(), before, '按鈕也是整批撤回');
+    await page.keyboard.press('Control+y');
+    assert.deepEqual(await zhs(), after);
+    // 被蓋掉的譯文進了歷史版本
+    await waitSaved(/已保存/);
+    assert.ok((await S(async () => (await BC.store.history(BC.app.S.proj.id, 4)).map((x) => x.zh))).includes('原有四'), '粘貼蓋掉的譯文要能在歷史版本裡找回');
+    // 表格被鎖住（進度文件有問題等）時：不能貼，也不能整批撤銷
+    await S(() => { document.getElementById('work').inert = true; });
+    assert.equal(await paste(table(['鎖一', '鎖二']), '鎖一\n鎖二'), false, '表格鎖住時不接管粘貼');
+    await page.click('#btn-undo');
+    assert.deepEqual(await zhs(), after, '表格鎖住時撤銷按鈕不動譯文');
+    await S(() => { document.getElementById('work').inert = false; });
+    // 貼完又改了別的格子：不能再整批撤回
+    await typeIn(6, '丙');
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await zhs(), after, '改過別的格子之後，Ctrl+Z 只撤這一格');
+    assert.deepEqual(await selRows(), []);
+
+    // 內容不同的鎖定行：問要不要覆蓋；貼完仍然鎖著
+    await ta(1).click();
+    await paste(table(['劉備', '貼一\n貼一下']), '劉備\n貼一\n貼一下');
+    await page.waitForSelector('#multi-confirm');
+    assert.equal((await page.textContent('#multi-confirm')).replace(/\s+/g, ''), '從第3行開始貼入，會改動1行。其中1行已有譯文，會被蓋掉。其中1行是鎖定的，也會被改寫。');
+    await page.click('dialog .dlg-foot button.primary');
+    await page.waitForSelector('.toast:has-text("已貼入 1 行")');
+    assert.deepEqual(await S(() => [BC.app.S.rows[1].zh, BC.app.S.rows[1].lock, BC.app.S.rows[1].ta.readOnly]), ['劉備', true, true]);
+    // 內容全都一樣：不問，也不改
+    await paste(table(['劉備', '貼一\n貼一下']), '劉備\n貼一\n貼一下');
+    await page.waitForSelector('.toast:has-text("和現在的譯文一樣，沒有改動。")');
+    // 不止一列：不貼
+    assert.equal(await paste('<table><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>', '甲\t乙\n丙\t丁'), true);
+    await page.waitForSelector('.toast.error:has-text("一次只能貼一列譯文。")');
+    // 只有一格、或者不是表格：照平常的方式貼進這一格，不攔
+    assert.equal(await paste(table(['單格']), '單格'), false);
+    assert.equal(await paste('', '第一行\n第二行'), false);
+    // Excel 複製出來的樣子：HTML 裡長句被折行，以它寫法嚴格的純文字為準（多行的格子有引號）
+    const XL = ['<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body>', '</body></html>'];
+    await ta(5).click();
+    await paste(XL[0] + '<table><tr><td>長句\r\n  折行<br>\r\n  第二行</td></tr><tr><td>短"句"</td></tr></table>' + XL[1], '"長句折行\n第二行"\r\n"短""句"""\r\n');
+    await page.click('dialog .dlg-foot button.primary');   // 第二格原來有譯文，會先問
+    await page.waitForSelector('.toast:has-text("已貼入 2 行")');
+    assert.deepEqual((await zhs()).slice(5), ['長句折行\n第二行', '短"句"']);
+    // 開著篩選時只往看得到的行貼
+    await S(() => { BC.app.S.fzh = '貼'; BC.app.applyFilter(); });
+    assert.deepEqual(await page.$$eval('#grid .row', (els) => els.map((e, i) => (e.hidden ? -1 : i)).filter((i) => i >= 0)), [2, 3, 4]);
+    await ta(2).click();
+    await paste(table(['篩一', '篩二', '篩三', '篩四']), '篩一\n篩二\n篩三\n篩四');
+    await page.click('dialog .dlg-foot button.primary');
+    await page.waitForSelector('.toast:has-text("表格只剩 3 行，後面的 1 格沒有貼。")');
+    await S(() => { BC.app.S.fzh = ''; BC.app.applyFilter(); });
+    assert.deepEqual((await zhs()).slice(1), ['劉備', '篩一', '篩二', '篩三', '長句折行\n第二行', '短"句"']);
+    // 真的用鍵盤貼一次（瀏覽器給的粘貼事件）：光標在鎖定的格子裡也要貼得進去
+    await page.evaluate(async (h) => { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([h], { type: 'text/html' }), 'text/plain': new Blob(['劉備\n真一\n真二'], { type: 'text/plain' }) })]); }, table(['劉備', '真一', '真二']));
+    await ta(1).click();
+    await page.keyboard.press('Control+v');
+    await page.waitForSelector('#multi-confirm');
+    await page.click('dialog .dlg-foot button.primary');
+    await page.waitForSelector('.toast:has-text("已貼入 2 行")');
+    assert.deepEqual((await zhs()).slice(1, 4), ['劉備', '真一', '真二']);
+    assert.deepEqual(errors, []);
+    log('多行複製粘貼', '按住 Shift 點或在行號上拖選多行；複製一行一格；粘貼逐行往下填，蓋掉譯文、改鎖定行先問，整批撤銷和重做');
+  }
   // ---------- 工具本身的新版本：提示、下載、過舊必須更新 ----------
   {
     const ver = await page.evaluate(() => BC.config.version);
@@ -2653,7 +2874,7 @@ const log = (...a) => console.log('·', ...a);
     assert.ok(/工具有新版/.test(await page.textContent('#release-bar')) && (await page.textContent('#release-bar')).includes(next + '（2027-01-02）') && /修了幾個問題/.test(await page.textContent('#release-bar')), await page.textContent('#release-bar'));
     await page.screenshot({ path: path.join(outDir, 'release_bar.png'), clip: { x: 0, y: 0, width: 1500, height: 160 } });
     // ---- 原地更新。測試裡的選擇窗口換成了「返回瀏覽器私有目錄裡名叫 __pickName 的文件」；真實的許可詢問測不到 ----
-    const TOOL = '霸霸組譯稿台.html';
+    const TOOL = '霸霸譯稿台.html';
     const built = await page.evaluate(() => BC.config.built);
     const MINE = '<!doctype html>\n<meta charset="utf-8">\n<meta name="babacat-version" content="' + ver + '|' + built + '">\n<title>正在用的</title></html>';
     const putFile = (name, text) => page.evaluate(async ([n, t]) => { const f = await (await navigator.storage.getDirectory()).getFileHandle(n, { create: true }); const w = await f.createWritable(); await w.write(t); await w.close(); }, [name, text]);
@@ -2663,7 +2884,7 @@ const log = (...a) => console.log('·', ...a);
     await putFile('別的東西.html', '<html><body>這是我的筆記，不是工具</body></html>');
     await page.click('#btn-release-get');
     await page.waitForSelector('#tool-pick');
-    assert.ok(/請選中你正在用的工具文件「霸霸組譯稿台.html」/.test(await page.textContent('#tool-pick')) && /只需要這一次/.test(await page.textContent('#tool-pick')), await page.textContent('#tool-pick'));
+    assert.ok(/請選中你正在用的工具文件「霸霸譯稿台.html」/.test(await page.textContent('#tool-pick')) && /只需要這一次/.test(await page.textContent('#tool-pick')), await page.textContent('#tool-pick'));
     await page.screenshot({ path: path.join(outDir, 'release_pick.png') });
     // 在選擇窗口裡點了取消：什麼都不動，說明還留著
     await page.evaluate(() => { window.__pickName = ''; });
@@ -2682,7 +2903,7 @@ const log = (...a) => console.log('·', ...a);
     await page.click(topBtn);
     await page.waitForSelector('#tool-updated');
     assert.equal(await getFile(TOOL), NEW.toString('utf8'), '寫進去的要和後台發佈的一字不差');
-    assert.ok((await page.textContent('#tool-updated')).includes('新版已寫進「霸霸組譯稿台.html」，請關掉這個頁面，改用它。') && (await page.$$eval('#tool-pick', (e) => e.length)) === 0);
+    assert.ok((await page.textContent('#tool-updated')).includes('新版已寫進「霸霸譯稿台.html」，請關掉這個頁面，改用它。') && (await page.$$eval('#tool-pick', (e) => e.length)) === 0);
     await page.screenshot({ path: path.join(outDir, 'release_updated.png') });
     await page.click(topBtn);
     // 記住了上次選的文件：它還是「正在用的這一個」（版本和這個頁面一樣）時，不再彈選擇窗口，直接寫
@@ -2734,7 +2955,7 @@ const log = (...a) => console.log('·', ...a);
     {
       await page.evaluate(() => { window.__realOpen = window.showOpenFilePicker; window.showOpenFilePicker = undefined; });
       const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#btn-release-get')]);
-      assert.equal(d.suggestedFilename(), '霸霸組譯稿台_' + next + '.html');
+      assert.equal(d.suggestedFilename(), '霸霸譯稿台_' + next + '.html');
       const file = path.join(outDir, 'release_new.html');
       await d.saveAs(file);
       assert.ok(fs.readFileSync(file).equals(NEWER), '下載到的要和後台發佈的一字不差');

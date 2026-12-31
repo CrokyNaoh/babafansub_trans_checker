@@ -20,7 +20,7 @@
   async function importWizard() {
     // 存檔文件夾要先準備好：進度和表格副本都存在那裡
     const wd = BC.workdir;
-    if (!wd.supported) throw new Error('這個瀏覽器不能用，請改用 Chrome 或 Edge 打開。');
+    if (!wd.supported) throw new Error('這個瀏覽器不能用，請改用新版本的 Chrome 或 Edge 打開。');
     if (!wd.ready()) {
       if (await BC.app.ensureWorkDir()) { await BC.app.afterWorkDir(); toast('存檔文件夾已就緒，請再點一次「導入 Excel」'); }
       return;
@@ -201,16 +201,16 @@
         if (j === '') continue;
         // 別的顏色的行一律不收：不存、也不拿來當相似句的參考。每個人只看得到自己負責的行
         if (chosen !== ALL && at(r, ci) !== chosen) continue;
-        // 標籤列是【話者】、已經填好譯名的行：每個階段都先鎖上（初翻時它本來也因為有內容而鎖著，所以不用分階段）；
+        // 默認鎖定的規則每個階段都一樣（用戶 2026-12-31 定）：標籤列是「話者」或「保留原文」、而且已經填好內容的行。
+        // 初翻階段別的行即使導入前就有內容也不鎖。還沒填內容的不鎖，要人來填。
         // 校對和回看按「看過」算進度，這種行直接算看過，不用光標一行行走過去
-        const speaker = z !== '' && BC.dicts.isSpeakerTag(at(r, cols.tag));
+        const fixed = z !== '' && BC.dicts.isFixedTag(at(r, cols.tag));
         list.push({
           pid: id, i: list.length, r: r.r, ja: j, zh: z, zh0: z, v1: at(r, cols.first), v2: at(r, cols.proof), v3: at(r, cols.review), note: at(r, cols.note), note0: at(r, cols.note),
-          // 初翻階段：導入前就有內容的格子鎖定。只在這裡判定這一次，之後跟著稿件保存，不會重新判定
+          // 只在這裡判定這一次，之後跟著稿件保存，不會重新判定
           // 標了「回看去抄作業」的行，初翻和校對階段可以不處理，也先鎖上（標記可能不齊，可以手動解鎖）
-          // 回看和統一階段除了話者行什麼都不鎖
-          lock: (stage === 'first' && z !== '') || (stage !== 'review' && stage !== 'unify' && BC.dicts.rowMark({ note0: at(r, cols.note), dup: at(r, cols.dup) }).kind === 'copy') || speaker,
-          seen: speaker && (stage === 'proof' || stage === 'review'),
+          lock: fixed || (stage !== 'review' && stage !== 'unify' && BC.dicts.rowMark({ note0: at(r, cols.note), dup: at(r, cols.dup) }).kind === 'copy'),
+          seen: fixed && (stage === 'proof' || stage === 'review'),
           tag: at(r, cols.tag), dup: at(r, cols.dup), file: at(r, cols.file), ref: '', color: at(r, ci).trim(),
         });
       }
@@ -568,14 +568,16 @@
     const KEYS = [
       ['Enter／Shift+Enter', '下一行／上一行（和 Excel 一樣；Tab／Shift+Tab、Alt+↓／Alt+↑ 也可以）'],
       ['Alt+Enter', '格內換行'],
-      ['Ctrl+Shift+L', '在光標處列出這一格的術語，↑↓ 選擇，Enter 或 Tab 插入，Esc 關閉'],
+      ['Ctrl+Shift+L', '在光標處列出這一格的術語，↑↓ 選擇，Enter 或 Tab 插入，Esc 關閉；同一格裡再打開，先停在下一項'],
       ['Ctrl+1～9', '套用右側的譯文：「套用」按鈕上寫著是第幾個（原文相同的其他行、相似句）'],
       ['Ctrl+Insert', '直接採用原文（右側也有同名按鈕）'],
       ['Ctrl+L', '鎖定或解鎖這一行'],
       ['Ctrl+F／Ctrl+H', '查找和替換：Enter 下一處，Shift+Enter 上一處，Esc 收起並把光標放到找到的地方'],
       ['Ctrl+G', '跳到指定的行'],
       ['Ctrl+S', '立即保存'],
-      ['Ctrl+Z', '撤銷剛才在這一格裡的修改（離開過就用「歷史版本」）'],
+      ['Ctrl+Z／Ctrl+Y', '撤銷／前進：剛才在這一格裡的修改（離開過就用「歷史版本」），或剛貼入的多行。上方有同樣作用的按鈕'],
+      ['按住 Shift 點另一行', '選中連續的幾行（也可以在行號上拖）。Ctrl+C 複製這幾行的譯文，Esc 取消'],
+      ['Ctrl+V', '剪貼板裡是從表格複製的一列時：從這一行開始，往下一行貼一格'],
       ['連打兩個半角空格', '自動換成一個全角空格'],
       ['打中文引號 “ ” ‘ ’', '自動換成 「 」 『 』（英文引號、粘貼進來的不換）'],
       ['Ctrl+Enter', '在灰色原文的格子裡：直接採用原文，並到下一行（加 Shift 是到上一行）。其他格子裡只是到下一行'],
@@ -600,7 +602,8 @@
         li('顏色只是界面顯示，不會寫進譯文，導出的 Excel 是純文字。')),
       h('h4', null, '三個階段'),
       h('ul', null,
-        li('初翻：導入前就有內容的行會鎖定（行上有鎖的圖標），點它或按 Ctrl+L 解鎖後才能改；也可以自己鎖定。導出時自動把譯文貼進「初翻留檔」。'),
+        li('標籤是「話者」「保留原文」、已經填好的行，導入時會鎖定（行上有鎖的圖標），點它或按 Ctrl+L 解鎖後才能改；也可以自己鎖定。'),
+        li('初翻：導出時自動把譯文貼進「初翻留檔」。'),
         li('校對：改過的格子有彩色外框，上方顯示初翻的譯文，改動的字有黃色底色。導出時自動貼好「校對留檔」。'),
         li('回看：多一列只讀的「校對稿」，顯示初翻到校對的改動；回看改過的字是綠色底色。'),
         li('篩選在列頭上：點「標籤」列頭選標籤，點原文右邊那一窄列的列頭選狀態（未翻譯、有提示、校對或回看改過的行等）。點「原文」「譯文」列頭可以只看包含某段字的行。生效時列頭會變色，列頭上的 × 清掉這一個篩選。'),
@@ -608,6 +611,8 @@
       h('h4', null, '備註、重複句'),
       h('ul', null,
         li('派發時標了「回看去抄作業」的行：初翻和校對階段變灰、鎖定、不算進度，回看時再處理；「回看去貼答案」的行照常翻譯。標記可能不齊，以線上的統一表為準；誤標的可以解鎖後照常翻譯（進度仍按標記計算）。進度欄「跳到」裡的「抄作業」「貼答案」可以逐處跳過去看。'),
+        li('抄作業：在統一表裡複製那一段譯文（只選譯文一列），回到這裡點這一段的第一行，按 Ctrl+V，會逐行往下貼。要蓋掉已有的譯文、改到鎖定的行時會先問；貼錯了按 Ctrl+Z 整批撤回。'),
+        li('貼答案：點這一段的第一行，按住 Shift 點最後一行，Ctrl+C 複製，再貼到統一表的譯文列。'),
         li('備註寫在右側面板，行上會出現氣泡圖標；「查找替換」可以選在備註裡查找，篩選可以只看有備註的行。導出時寫進表格的「備註」列，負責人和搭檔都看得到。'),
         li('只想找回某一行以前的譯文：右側「歷史版本」裡點「顯示歷史版本」，可以逐條還原。'),
         li('原文相同、譯文不同時，原文右邊的狀態列會有藍色的三角感歎號，右側列出其他幾行，可以跳過去或套用。')),

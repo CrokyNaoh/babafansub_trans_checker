@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>霸霸組譯稿台</title>
+<title>霸霸譯稿台</title>
 <!--ICON-->
 <!--CSS-->
 </head>
@@ -27,11 +27,17 @@
 <symbol id="i-paste" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="1.5"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></symbol>
 <symbol id="i-ref" viewBox="0 0 24 24"><path d="M6 4h9l4 4v12H6zM14 4v5h5M9 13h7M9 16.5h5"/></symbol>
 <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z" fill="currentColor"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5L4.5 9.5 9 14M4.5 9.5H14a5.5 5.5 0 0 1 0 11h-3.5"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 5l4.5 4.5L15 14M19.5 9.5H10a5.5 5.5 0 0 0 0 11h3.5"/></symbol>
 <symbol id="i-open" viewBox="0 0 24 24"><path d="M4 7a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/></symbol>
 </defs></svg>
 <header id="bar">
   <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
-  <button id="btn-projects" class="proj" title="切換或管理稿件"><span id="proj-name">霸霸組譯稿台</span><span id="stage-badge" class="badge" hidden></span><i class="caret"></i></button>
+  <button id="btn-projects" class="proj" title="切換或管理稿件"><span id="proj-name">霸霸譯稿台</span><span id="stage-badge" class="badge" hidden></span><i class="caret"></i></button>
+  <span class="only-proj hist">
+    <button id="btn-undo" class="tb" title="撤銷（Ctrl+Z）" aria-label="撤銷" disabled><svg class="i"><use href="#i-undo"/></svg></button>
+    <button id="btn-redo" class="tb" title="前進（Ctrl+Y）" aria-label="前進" disabled><svg class="i"><use href="#i-redo"/></svg></button>
+  </span>
   <span class="only-proj tools">
     <button id="btn-export" class="tb" title="交稿：譯文填回派發的表格，另存新文件"><svg class="i"><use href="#i-export"/></svg>導出</button>
     <button id="btn-weekly" class="tb" title="週報：只含自己這部分的原文和譯文"><svg class="i"><use href="#i-weekly"/></svg>導出週報</button>
@@ -110,7 +116,7 @@
         <button id="btn-workdir" class="primary big" hidden><svg class="i"><use href="#i-open"/></svg><span id="btn-workdir-text">選擇存檔文件夾</span></button>
         <button id="btn-import2" class="primary big" hidden><svg class="i"><use href="#i-import"/></svg>導入 Excel</button>
       </div>
-      <div id="wd-hint" class="wd-hint" hidden>進度和導入的表格會自動保存在這個文件夾裡，只需要選這一次。建議新建一個空文件夾（例如「霸霸組譯稿」）；瀏覽器問能不能編輯裡面的文件時，請點允許。</div>
+      <div id="wd-hint" class="wd-hint" hidden>進度和導入的表格會自動保存在這個文件夾裡，只需要選這一次。建議新建一個空文件夾（例如「霸霸譯稿」）；瀏覽器問能不能編輯裡面的文件時，請點允許。</div>
       <div id="wd-line" class="wd-line" hidden><span id="wd-name"></span><button id="btn-wd-change" class="link">改用別的文件夾</button><button id="btn-wd-sync" class="link">換電腦接著翻？</button></div>
       <div id="wd-list" class="wd-list" hidden></div>
       <div id="wd-old" class="wd-line" hidden><span id="wd-old-text"></span><button id="btn-wd-old" class="link">查看</button></div>

@@ -89,6 +89,9 @@ body[data-theme="c"] .badge.st-unify { background: #b8574b; }
 #panel h4:has(button) { display: flex; align-items: center; }
 .item.mt input { width: 150px; height: 28px; padding: 0 8px; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--btn); color: var(--ink); }
 .tb.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
+.hist { gap: 0; padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--chrome-line); }
+.hist .tb { padding: 0 6px; }
+.tb:disabled { opacity: .35; cursor: default; background: transparent; border-color: transparent; }
 .tools { gap: 2px; padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--chrome-line); }
 /* 工具有新版時掛在頂欄下面的一條提示；過舊必須更新時的窗口 */
 #release-bar { display: flex; align-items: center; gap: 10px; padding: 5px 14px; background: color-mix(in srgb, var(--term) 14%, var(--surface)); border-bottom: 1px solid color-mix(in srgb, var(--term) 40%, var(--surface)); font-size: 13px; color: var(--ink); }
@@ -246,6 +249,10 @@ footer.retry { color: #8a4b00; background: #fff1d6; font-weight: 700; cursor: po
 #grid-head { overflow: hidden; scrollbar-gutter: stable; }
 .row.head > div { padding: 5px 8px; font-size: 12.5px; color: inherit; background: none; font-family: inherit; }
 .row.active { background: var(--active-row); }
+/* 用鼠標選中的多行（複製、粘貼譯文用）：整行換底色，譯文格左邊加一條線標出動的是哪一列 */
+.row.sel, .row.sel.active { background: color-mix(in srgb, var(--accent) 15%, var(--surface)); }
+.row.sel > .c-zh { box-shadow: inset 3px 0 0 var(--accent); }
+.row > .c-no { cursor: default; user-select: none; }
 /* 顏色名對應的顏色（統一階段的行號色條、顏色小色塊）：元素帶 rc 類，兩套色值由 BC.ui.tint 設好，這裡按外觀取用。
    認不出的名字（unknown）不猜顏色，畫成灰色斜紋、空隙透明（用戶 2026-12-30 選的 1c） */
 .rc { --rc: var(--rc-l); }

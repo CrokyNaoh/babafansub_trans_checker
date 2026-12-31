@@ -6,7 +6,7 @@
   const CSV = '_譯文.csv';      // 進度文件：<稿件名>_譯文.csv
   const SRC = '_原表.xlsx';     // 導入時的表格副本：<稿件名>_原表.xlsx（導出時用）
   const TERMS = '本地術語_';    // 自己登記的術語：本地術語_<項目>.json（同一個項目的幾份稿件共用）
-  const supported = typeof window !== 'undefined' && !!window.showDirectoryPicker;
+  const supported = typeof window !== 'undefined' && !!window.showDirectoryPicker && BC.zip.supported;
   const cancelled = (e) => e && e.name === 'AbortError';
   const RW = { mode: 'readwrite' };
   let dir = null, granted = false;

@@ -135,5 +135,10 @@
     return out;
   }
 
-  BC.zip = { read, write, crc32 };
+  /** 這個瀏覽器能不能解壓、壓縮 Excel 文件。內核太舊的（Chromium 103 以前）沒有這種格式，要在打開工具時就說，不能等到導入才出錯 */
+  const supported = (() => {
+    try { new DecompressionStream('deflate-raw'); new CompressionStream('deflate-raw'); return true; } catch (e) { return false; }
+  })();
+
+  BC.zip = { read, write, crc32, supported };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

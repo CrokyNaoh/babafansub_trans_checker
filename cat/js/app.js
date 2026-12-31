@@ -92,7 +92,7 @@
     if (!S.proj) { el.textContent = ''; return; }
     const d = S.disk;
     let text, level = '';
-    if (!disk.supported) { text = '⚠ 這個瀏覽器不能用，請改用 Chrome 或 Edge 打開。'; level = 'warn'; }
+    if (!disk.supported) { text = '⚠ 這個瀏覽器不能用，請改用新版本的 Chrome 或 Edge 打開。'; level = 'warn'; }
     else if (!d.handle) { text = '⚠ 還沒有存進存檔文件夾，點此保存'; level = 'warn'; }
     else if (!d.granted) { text = '⚠ 還不能保存，點此允許寫入「' + d.handle.name + '」'; level = 'warn'; }
     else if (!d.ready && d.error) { text = '✖ 進度文件有問題，點此處理'; level = 'bad'; }
@@ -286,6 +286,7 @@
         n++;
       });
       S.tmStamp = (S.tmStamp || 0) + 1;   // 譯文整批變了：各行記著的相似句結果作廢，不然會把舊譯法填回去
+      BC.multi.touched();   // 剛才整批貼入的不能再整批撤銷
       BC.grid.recheckAll();   // 全部重查一遍：重複句的標記要看其他行，不能只重畫改動的行
       await saveNow();
       applyFilter(); updateBar();
@@ -576,7 +577,7 @@
 
   /** 從進度文件打開（換電腦、清除瀏覽器數據之後，或想改用某個備份時） */
   async function openFromFile() {
-    if (!disk.supported) throw new Error('這個瀏覽器不能用，請改用 Chrome 或 Edge 打開。');
+    if (!disk.supported) throw new Error('這個瀏覽器不能用，請改用新版本的 Chrome 或 Edge 打開。');
     const handle = await disk.pick();
     if (handle) await openFromHandle(handle);
   }
@@ -1196,6 +1197,7 @@
       }
       if (!out.cells) return out;
       S.tmStamp = (S.tmStamp || 0) + 1;   // 各行記著的相似句結果作廢，不然會把剛換掉的舊譯法填回去
+      BC.multi.touched();   // 剛才整批貼入的不能再整批撤銷
       BC.grid.recheckAll();
       await saveNow();
       for (const rec of olds) store.addHistory(rec).catch((e) => console.error('歷史紀錄寫入失敗', e));
@@ -1396,7 +1398,7 @@
   // 4. 寫進去的必須是比現在新的、完整的那一版；重新載入前要確認手上的修改都存好了；
   //    重新載入後發現還是舊版，說明寫進的不是正在用的這個文件，要告訴使用者並忘掉那個文件。
   const TOOL_FILE = 'toolFile', UPDATED_KEY = 'babacat-updated-to';
-  const TOOL_TYPES = [{ description: '霸霸組譯稿台（HTML）', accept: { 'text/html': ['.html', '.htm'] } }];
+  const TOOL_TYPES = [{ description: '霸霸譯稿台（HTML）', accept: { 'text/html': ['.html', '.htm'] } }];
   const TOOL_META = /<meta name="babacat-version" content="(\d{1,4}\.\d{1,4})\|(\d{4}-\d{2}-\d{2})">/;
   /** 一段文件內容是哪一版的工具：{ version, built }；不是工具返回 null */
   const toolInfo = (bytes) => { const m = TOOL_META.exec(new TextDecoder('utf-8').decode(bytes.slice(0, 8192))); return m ? { version: m[1], built: m[2] } : null; };
@@ -1539,7 +1541,7 @@
       if (!window.showOpenFilePicker) {
         busy(true);
         const got = await fetchRelease(version);
-        download(got.bytes, '霸霸組譯稿台_' + got.version + '.html', 'text/html');
+        download(got.bytes, '霸霸譯稿台_' + got.version + '.html', 'text/html');
         toast('新版存好後，請關掉這個頁面，改用新文件。');
         return;
       }
@@ -1556,7 +1558,7 @@
   }
   /** 第一次（或上次選的文件用不了了）：說清楚要選哪個，使用者點了再彈出選擇窗口。說明要短（用戶 2026-12-30） */
   async function pickTool(got, why) {
-    const name = ownName() || '霸霸組譯稿台.html', full = ownPath();
+    const name = ownName() || '霸霸譯稿台.html', full = ownPath();
     const startIn = await pickStart();   // 先算好：按鈕點下去之後要馬上彈選擇窗口，中間不能再等別的
     const copy = h('button', { type: 'button', class: 'mini', id: 'btn-tool-copy' }, '複製');
     copy.addEventListener('click', guard(async () => { copy.textContent = (await copyText(full)) ? '已複製' : '複製不了，請手動選'; }));
@@ -1829,7 +1831,7 @@
     el('btn-workdir').hidden = !st.supported || st.granted;
     el('btn-workdir-text').textContent = st.has ? '繼續使用存檔文件夾「' + st.name + '」' : '選擇存檔文件夾';
     el('wd-hint').hidden = st.has;
-    if (!st.supported) el('wd-hint').textContent = '這個瀏覽器不能用，請改用 Chrome 或 Edge 打開。';
+    if (!st.supported) el('wd-hint').textContent = '這個瀏覽器不能用，請改用新版本的 Chrome 或 Edge 打開。';
     el('wd-line').hidden = !st.has;
     el('wd-name').textContent = st.granted ? '存檔文件夾：' + st.name : '';
     el('btn-import2').hidden = !ok;
@@ -1888,6 +1890,7 @@
   // ---------- 啟動 ----------
   async function boot() {
     BC.grid.init();
+    BC.multi.init(S);
     BC.panel.init(S);
     BC.find.init(S, { countInZh, replaceInZh });
     try { await store.open(); } catch (e) {

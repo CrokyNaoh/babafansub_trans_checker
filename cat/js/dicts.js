@@ -42,8 +42,11 @@
     const has = note === first || note.startsWith(first + '\n');
     return { kind, head: has ? first : '', rest: has ? note.slice(first.length + 1) : note };
   }
-  /** 標籤列寫著【話者】的行：這一行的原文是說話的人名，譯名派發時已經填好 */
-  const isSpeakerTag = (tag) => /^【(話者|话者)】$/.test(String(tag == null ? '' : tag).trim());
+  /**
+   * 標籤列寫著「話者」或「保留原文」的行（帶不帶【】都認，只認繁體）：譯文派發時已經填好，不用譯者動，導入時默認鎖定。
+   * 話者行的原文是說話的人名；保留原文的行照原文留著
+   */
+  const isFixedTag = (tag) => /^(【(話者|保留原文)】|話者|保留原文)$/.test(String(tag == null ? '' : tag).trim());
   /** 把使用者寫的備註和原有的標記拼回一格 */
   const withMark = (row, text) => { const m = rowMark(row); return m.head ? m.head + (text ? '\n' + text : '') : text; };
 
@@ -210,5 +213,5 @@
     return name.trim() || base;
   }
 
-  BC.dicts = { tableName, rowMark, withMark, isSpeakerTag, MARK_TITLE, detectCols, parseTermRows, parseTermFile, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig, INFO_ROWS };
+  BC.dicts = { tableName, rowMark, withMark, isFixedTag, MARK_TITLE, detectCols, parseTermRows, parseTermFile, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig, INFO_ROWS };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

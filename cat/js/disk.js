@@ -2,7 +2,7 @@
 // 需要 Chrome / Edge 的 File System Access API；寫入時瀏覽器會先寫暫存文件再替換，不會留下寫到一半的文件。
 (function (BC) {
   'use strict';
-  const TYPES = [{ description: '霸霸組譯稿台進度文件（CSV）', accept: { 'text/csv': ['.csv'] } }];
+  const TYPES = [{ description: '霸霸譯稿台進度文件（CSV）', accept: { 'text/csv': ['.csv'] } }];
   // 表頭名稱 → 行的屬性。讀取時按表頭名稱對應，所以列的先後順序可以變，舊版少幾列也讀得進來。
   const COLS = [
     ['行號', 'r'], ['路線', 'file'], ['標籤', 'tag'], ['重複標記', 'dup'], ['原文', 'ja'], ['譯文', 'zh'], ['備註', 'note'],
@@ -10,7 +10,7 @@
   ];
   const TEXT = ['file', 'tag', 'dup', 'ja', 'zh', 'note', 'zh0', 'v3', 'v2', 'v1', 'note0', 'ref', 'color'];
   const META = 'BabaCAT:';
-  const supported = typeof window !== 'undefined' && !!window.showSaveFilePicker && !!window.showOpenFilePicker;
+  const supported = typeof window !== 'undefined' && !!window.showSaveFilePicker && !!window.showOpenFilePicker && BC.zip.supported;
   const cancelled = (e) => e && e.name === 'AbortError';
 
   const quote = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';

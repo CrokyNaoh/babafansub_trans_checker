@@ -455,10 +455,10 @@ test('myterms: 兩台電腦的清單合併；術語文件的讀寫', () => {
   assert.deepEqual(M.fromFile(JSON.stringify({ items: [null, { id: '', ja: '甲', zh: '一' }, { id: 'k', ja: '', zh: '一' }, { id: 5, ja: '甲', zh: '一' }, { id: 'ok', ja: '甲', zh: '一' }] })).map((t) => t.id), ['ok']);
 });
 
-test('dicts.isSpeakerTag: 只認標籤列正好是【話者】的行', () => {
-  const is = BC.dicts.isSpeakerTag;
-  assert.deepEqual(['【話者】', ' 【話者】 ', '【话者】'].map(is), [true, true, true]);
-  assert.deepEqual(['話者', '【話者】玄德', '玄德', '【標題】', '', null, undefined].map(is), [false, false, false, false, false, false, false]);
+test('dicts.isFixedTag: 標籤列是話者或保留原文的行，帶不帶【】都認，只認繁體', () => {
+  const is = BC.dicts.isFixedTag;
+  assert.deepEqual(['【話者】', ' 【話者】 ', '話者', '【保留原文】', '保留原文', ' 保留原文 '].map(is), [true, true, true, true, true, true]);
+  assert.deepEqual(['【话者】', '话者', '【話者】玄德', '話者玄德', '玄德', '【標題】', '【話者', '保留', '', null, undefined].map(is), Array(11).fill(false));
 });
 
 test('myterms: 送過就不能直接拿掉；改了還沒送出的不被核對去掉；自己的長詞不蓋統一表的短詞', () => {
@@ -598,4 +598,27 @@ test('checker: 不用翻的原文（光標經過就算譯文）和成對的省�
   assert.deepEqual(odd('好—吧……'), ['破折號要成對出現（——）：有 1 處是奇數個']);
   assert.deepEqual(odd('好―吧'), [], '日文破折號不歸這一條管（錯詞庫另外會標）');
   assert.deepEqual(odd('…—'), ['省略號要成對出現（……）：有 1 處是奇數個', '破折號要成對出現（——）：有 1 處是奇數個']);
+});
+
+test('管理頁列出的顏色和工具認得的顏色一致', () => {
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'js', 'ui.js'), 'utf8');
+  const page = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'croky.html'), 'utf8');
+  const colors = [...ui.match(/const ROW_COLORS = \{([\s\S]*?)\};/)[1].matchAll(/([\u3400-\u9fff]+): \['(#[0-9a-f]{6})'/g)].map((m) => [m[1], m[2]]);
+  const alias = [...ui.match(/const COLOR_ALIAS = \{(.*?)\};/)[1].matchAll(/([\u3400-\u9fff]+): '([\u3400-\u9fff]+)'/g)].map((m) => [m[1], m[2]]);
+  assert.ok(colors.length >= 15 && alias.length >= 3, '沒有從 ui.js 讀到顏色表');
+  const shown = [...page.matchAll(/class="tool-color" data-name="([^"]+)" data-color="([^"]+)"><i style="background:([^"]+)"><\/i>([^<]+)</g)];
+  assert.deepEqual(shown.map((m) => [m[1], m[2]]), colors, '管理頁的顏色名稱、色值要和 ui.js 的 ROW_COLORS 一樣');
+  assert.ok(shown.every((m) => m[2] === m[3] && m[1] === m[4]), '色塊和文字要和標的名字、色值一致');
+  assert.deepEqual([...page.matchAll(/class="tool-alias" data-alias="([^"]+)" data-name="([^"]+)">([^<]+)</g)].map((m) => [m[1], m[2], m[3]]), alias.map(([a, n]) => [a, n, a + '＝' + n]), '別名要和 ui.js 的 COLOR_ALIAS 一樣');
+});
+
+test('multi: 複製出去的純文字能按 Excel 的寫法讀回來', () => {
+  require('../js/multi.js');
+  const { toPlain, toHtml, parsePlain } = globalThis.BC.multi;
+  const cells = ['一', '第一行\n第二行', '有"引號"', '有\t製表符', '', '「」　全角空格'];
+  assert.deepEqual(parsePlain(toPlain(cells)).map((r) => r[0]), cells);
+  assert.deepEqual(parsePlain('a\tb\r\n"c\nd"\te\r\n'), [['a', 'b'], ['c\nd', 'e']]);
+  assert.deepEqual(parsePlain('中間有"引號"不算\n'), [['中間有"引號"不算']]);
+  assert.deepEqual(parsePlain(''), []);
+  assert.equal(toHtml(['a<b>&', '甲\n乙']), '<table><tbody><tr><td style="white-space:pre-wrap">a&lt;b&gt;&amp;</td></tr><tr><td style="white-space:pre-wrap">甲<br>乙</td></tr></tbody></table>');
 });

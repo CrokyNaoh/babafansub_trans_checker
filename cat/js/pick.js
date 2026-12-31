@@ -19,7 +19,7 @@
   function choose(i) {
     const item = items[i], fn = onPick;
     close();
-    if (item && fn) fn(item);
+    if (item && fn) fn(item, i);
   }
 
   function mark(i) {
@@ -45,8 +45,8 @@
     window.addEventListener('resize', close);
   }
 
-  /** list：[{ ja, zh }]；at：光標的位置 { left, top, bottom }；pick(item)：選定後調用 */
-  function open(list, at, pick) {
+  /** list：[{ ja, zh }]；at：光標的位置 { left, top, bottom }；pick(item, i)：選定後調用；start：一打開先停在第幾項（默認第一項） */
+  function open(list, at, pick, start) {
     if (!el) create();
     close();
     if (!list.length) return;
@@ -68,7 +68,7 @@
     el.style.left = Math.max(8, Math.min(at.left, window.innerWidth - w - 8)) + 'px';
     el.style.top = y + 'px';
     el.scrollTop = 0;
-    mark(0);
+    mark(start > 0 && start < items.length ? start : 0);
   }
 
   /**

@@ -422,6 +422,7 @@
     BC.pick.close();
     const ta = row.ta;
     if (row.lock) { ta.value = row.zh; return; }
+    BC.multi.touched();   // 有了別的修改：剛才整批貼入的不能再整批撤銷，選中的多行也取消
     // 輸入法選字期間（拼音還沒變成字）：只把輸入框裡此刻的字照樣畫出來，別的都不做——
     // 不把拼音當成譯文、不算字數、不查錯詞、不重畫右側和狀態列。選定或取消的那一刻（compositionend）再完整處理一次。
     // 以前每按一個拼音字母都完整處理一遍，右上角的字數會一直跳
@@ -492,11 +493,37 @@
     // 這時把面板整個換掉，備註框就點不進去了，打的字也沒了
     if (row.latePanel) setTimeout(() => { if (S.active === row) BC.panel.render(row); }, 0);
     else if (S.active === row) BC.panel.render(row);
+    BC.multi.sync();
+  }
+
+  /**
+   * 不經過輸入框、直接把這一行的譯文換成 text（多行粘貼和它的整批撤銷用）。
+   * 這一行還沒畫出來、被篩選藏著、被鎖定也照寫：要不要蓋掉由調用方先問過使用者。改之前的版本記進歷史版本。
+   * 瀏覽器替這一格記的撤銷步驟是照舊內容記的，不能再用：光標正在這一格時，把「這一趟的起點」挪到現在
+   */
+  function putZh(row, text) {
+    const before = row.zh;
+    if (before === text) return false;
+    endGhost(row);
+    row.zh = text;
+    if (row.tmEntry) row.tmEntry.zh = text;
+    S.tmStamp = (S.tmStamp || 0) + 1;
+    if (row.rendered) row.ta.value = text;
+    if (row.focused) beginGhost(row);   // 光標在這一格、內容又變回空的：照常顯示灰色原文
+    refreshRow(row);
+    if (row.focused) { row.startValue = row.ta.value; row.undone = 0; }
+    if (S.active === row) row.focusValue = text;
+    for (const o of dupOthers(row)) if (o.rendered) paintStatus(o);
+    S.onEdit(row);
+    S.onCommit(row, before);
+    if (S.active === row) BC.panel.render(row);
+    return true;
   }
 
   function toggleLock(row) {
     renderRow(row);
     endGhost(row);
+    BC.multi.touched();
     row.lock = !row.lock;
     if (!row.lock && row.focused) beginGhost(row);   // 光標還在這一格裡：解鎖後照常顯示灰色原文
     refreshRow(row);
@@ -583,13 +610,15 @@
     hideTip();
     row.caret = [row.ta.selectionStart, row.ta.selectionEnd];
     pickRow = row; pickTop = row.ta.getBoundingClientRect().top;
-    BC.pick.open(list, caretRect(row), (item) => insertAtCaret(row, item.zh, item.code === true));
+    // 這一格裡選過一項之後，再打開就先停在下一項（和 Trados 一樣，選到最後一項再回到第一項）；離開這一格就不記了（見 focusout）
+    BC.pick.open(list, caretRect(row), (item, i) => { row.pickAt = (i + 1) % list.length; insertAtCaret(row, item.zh, item.code === true); }, row.pickAt || 0);
   }
 
   function onKeyDown(ev, row) {
     const { key: pressed, code, ctrlKey, altKey, shiftKey } = ev;
     const picking = BC.pick.isOpen();
     if (BC.pick.onKey(ev)) return;
+    if (BC.multi.onKey(ev)) return;
     // 鎖定的格子打不了字：說一聲為什麼，不然像是工具沒反應
     if (row.lock && String(pressed).length === 1 && !ctrlKey && !altKey && !ev.metaKey) BC.ui.toast('第 ' + row.r + ' 行已鎖定，按 Ctrl+L 解鎖。');
     const isL = String(pressed).toLowerCase() === 'l' || code === 'KeyL';
@@ -856,6 +885,7 @@
     gridEl.textContent = '';
     hideTip();
     BC.pick.close();
+    BC.multi.reset(S);
     if (io) io.disconnect();
     const st = stage();
     wrapEl.className = 'stage-' + st;
@@ -927,7 +957,15 @@
       return el ? S.rows[+el.dataset.i] : null;
     };
     const keepCaret = (ev) => { const r = rowOf(ev); if (r && r.ta) r.caret = [r.ta.selectionStart, r.ta.selectionEnd]; };
-    gridEl.addEventListener('input', (ev) => { const r = rowOf(ev); if (r) { onInput(r, ev); keepCaret(ev); } });
+    gridEl.addEventListener('input', (ev) => {
+      const r = rowOf(ev);
+      if (!r) return;
+      // 頂欄按鈕做的撤銷、重做：瀏覽器給的輸入種類不一定寫明是撤銷，這裡補上，後面才不會把它當成打字
+      const forced = BC.multi.forced();
+      if (forced && BC.multi.stray(ev.target)) return;   // 按鈕的撤銷落到了別的格子上：按鈕那邊會馬上把它做回去，這裡不當成修改
+      onInput(r, forced && !String(ev.inputType || '').startsWith('history') ? { inputType: forced, isComposing: false, data: null } : ev);
+      keepCaret(ev);
+    });
     // 選字結束（選定或取消）：Chrome 在這之後不會再有輸入事件，所以在這裡補上完整的處理
     gridEl.addEventListener('compositionend', (ev) => { const r = rowOf(ev); if (r && r.composing) { onInput(r, { inputType: 'insertCompositionText', isComposing: false, data: ev.data }); keepCaret(ev); } });
     // 鼠標按下的瞬間就把灰色原文放進輸入框，光標才會落在點擊的位置。
@@ -965,6 +1003,7 @@
       r.focused = true; setActive(r); beginGhost(r); paintZh(r);
       r.startValue = r.ta.value;     // 這一趟進入時輸入框裡的內容：撤銷最多退回到這裡
       r.undone = 0;
+      BC.multi.sync();
     });
     gridEl.addEventListener('focusout', (ev) => {
       const r = rowOf(ev);
@@ -980,12 +1019,14 @@
       // 只由引號、括號、問號歎號、成對的省略號和破折號之類組成的原文不用翻：光標經過（進來再離開）就把它當成譯文，不用另外去點「直接採用」
       if (r.ghosting && !r.lock && ck.passThrough(r.ja) && r.ta.value === r.ja) { r.explicit = true; r.latePanel = true; try { onInput(r, { inputType: 'insertText' }); } finally { r.explicit = false; r.latePanel = false; } }
       r.focused = false;
+      r.pickAt = 0;
       endGhost(r);
       paintZh(r);
       // 校對、回看階段：格子一開始就填著上一稿，「有沒有內容」看不出做到哪了，所以另外記「看過」。
       // 在這一格裡待過、然後離開（按 Enter、Tab 或點到別處）就算看過，中間列打上勾——人還停在上面的那一行不算
       if (!r.seen && (stage() === 'proof' || stage() === 'review') && !status(r).skip) { r.seen = true; S.onEdit(r); paintStatus(r); }
       if (r.focusValue !== undefined && r.focusValue !== r.zh) { S.onCommit(r, r.focusValue); r.focusValue = r.zh; }
+      BC.multi.sync();
     });
     gridEl.addEventListener('keydown', (ev) => { const r = rowOf(ev); if (r) onKeyDown(ev, r); });
     gridEl.addEventListener('keyup', keepCaret);
@@ -993,6 +1034,7 @@
     gridEl.addEventListener('click', (ev) => {
       const el = ev.target.closest && ev.target.closest('.row');
       if (!el || !S || ev.target instanceof HTMLTextAreaElement) return;
+      if (ev.shiftKey) return;   // 按住 Shift 點是選多行（見 multi.js）：不換目前這一行，也不碰鎖
       const r = S.rows[+el.dataset.i];
       renderRow(r);
       setActive(r);
@@ -1014,6 +1056,7 @@
   /** 套用篩選與搜索，並讓看得見的行隔行變色。返回顯示的行數 */
   function applyFilter() {
     paintHead();
+    BC.multi.reset(null, true);   // 篩選變了，選中的行可能已經看不到：取消選中
     let shown = 0;
     for (const row of S.rows) {
       const ok = matches(row);
@@ -1076,5 +1119,5 @@
     return { total: S.rows.length - skip, done, seen, issue, skip, errs, by };
   }
 
-  BC.grid = { tagPill, init, mount, applyFilter, recheckAll, repaintGhost, repaintFind, showRow, stats, status, dupOthers, sameZh, setZh, insertAtCaret, replaceRange, toggleLock, setNote, focusRow, renderRow, refreshRow };
+  BC.grid = { tagPill, init, mount, applyFilter, recheckAll, repaintGhost, repaintFind, showRow, stats, status, dupOthers, sameZh, setZh, insertAtCaret, replaceRange, toggleLock, setNote, focusRow, renderRow, refreshRow, putZh };
 })(globalThis.BC = globalThis.BC || {});

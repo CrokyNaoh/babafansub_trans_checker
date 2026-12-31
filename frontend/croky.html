@@ -8,7 +8,7 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/transtool-py/img/favicon-16.png?v=20261212">
     <link rel="apple-touch-icon" sizes="180x180" href="/transtool-py/img/apple-touch-icon.png?v=20261212">
     <link rel="stylesheet" href="/transtool-py/css/style.css?v=20261111">
-    <link rel="stylesheet" href="/transtool-py/css/admin.css?v=20261230b">
+    <link rel="stylesheet" href="/transtool-py/css/admin.css?v=20261231a">
 </head>
 <body>
     <!-- 置顶 banner -->
@@ -28,6 +28,30 @@
 
             <!-- 本機翻譯工具的版本：確認發佈、最低可用版本 -->
             <div class="stats tool-release" id="toolReleaseContainer" style="display: none;"></div>
+
+            <!-- 譯稿台認得的顏色名稱：派發表格的「顏色」列要寫這些名字。
+                 要和 cat/js/ui.js 的 ROW_COLORS、COLOR_ALIAS 一致（cat/tests/core.test.js 會核對），工具加了顏色這裡要跟著加 -->
+            <div class="stats tool-colors" id="toolColors">
+                <span class="stats-label">譯稿台認得的顏色</span>
+                <span class="tool-color-list">
+                    <span class="tool-color" data-name="紅色" data-color="#d9534f"><i style="background:#d9534f"></i>紅色</span>
+                    <span class="tool-color" data-name="暗紅" data-color="#8f2b2b"><i style="background:#8f2b2b"></i>暗紅</span>
+                    <span class="tool-color" data-name="粉色" data-color="#f29ac0"><i style="background:#f29ac0"></i>粉色</span>
+                    <span class="tool-color" data-name="橙色" data-color="#f08a24"><i style="background:#f08a24"></i>橙色</span>
+                    <span class="tool-color" data-name="黃色" data-color="#e6c100"><i style="background:#e6c100"></i>黃色</span>
+                    <span class="tool-color" data-name="米色" data-color="#d8c9a3"><i style="background:#d8c9a3"></i>米色</span>
+                    <span class="tool-color" data-name="棕色" data-color="#8b5a2b"><i style="background:#8b5a2b"></i>棕色</span>
+                    <span class="tool-color" data-name="淺綠" data-color="#b9efa8"><i style="background:#b9efa8"></i>淺綠</span>
+                    <span class="tool-color" data-name="深綠" data-color="#5cc474"><i style="background:#5cc474"></i>深綠</span>
+                    <span class="tool-color" data-name="墨綠" data-color="#1b6e3b"><i style="background:#1b6e3b"></i>墨綠</span>
+                    <span class="tool-color" data-name="天藍" data-color="#8ad6f7"><i style="background:#8ad6f7"></i>天藍</span>
+                    <span class="tool-color" data-name="正藍" data-color="#2f7fe0"><i style="background:#2f7fe0"></i>正藍</span>
+                    <span class="tool-color" data-name="墨藍" data-color="#243c94"><i style="background:#243c94"></i>墨藍</span>
+                    <span class="tool-color" data-name="紫色" data-color="#8e5bd0"><i style="background:#8e5bd0"></i>紫色</span>
+                    <span class="tool-color" data-name="灰色" data-color="#9aa1ab"><i style="background:#9aa1ab"></i>灰色</span>
+                </span>
+                <span class="tool-colors-note">別名：<span class="tool-alias" data-alias="正紅" data-name="紅色">正紅＝紅色</span>、<span class="tool-alias" data-alias="藏青" data-name="墨藍">藏青＝墨藍</span>、<span class="tool-alias" data-alias="淺藍" data-name="天藍">淺藍＝天藍</span>。只認繁體；認不出的名字在工具裡顯示成灰色斜紋。</span>
+            </div>
 
             <!-- 控制按钮 -->
             <div class="admin-controls">

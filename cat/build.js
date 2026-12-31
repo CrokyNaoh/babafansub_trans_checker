@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = __dirname;
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
-const SCRIPTS = ['config', 'zip', 'xlsx', 'checker', 'tm', 'dicts', 'myterms', 'store', 'workdir', 'disk', 'ui', 'pick', 'grid', 'panel', 'find', 'dialogs', 'app'];
+const SCRIPTS = ['config', 'zip', 'xlsx', 'checker', 'tm', 'dicts', 'myterms', 'store', 'workdir', 'disk', 'ui', 'pick', 'grid', 'multi', 'panel', 'find', 'dialogs', 'app'];
 const safeJs = (text) => text.replace(/<\/script/gi, '<\\/script');
 const icon = (name) => 'data:image/png;base64,' + fs.readFileSync(path.join(root, 'assets', name)).toString('base64');
 
