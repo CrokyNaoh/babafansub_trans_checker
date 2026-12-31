@@ -442,9 +442,17 @@ dialog.dlg.busy { width: auto; }
 .list .item:last-child { border-bottom: 0; }
 .list .item > div { flex: 1; min-width: 0; }
 .item.mt input { width: 150px; height: 28px; padding: 0 8px; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--btn); color: var(--ink); }
+.help { max-width: 40em; line-height: 1.75; }   /* 行太長不好讀：說明的正文限寬 */
 .help ul, .help ol { margin: 0 0 10px; padding-left: 20px; }
+.help ul li { margin-bottom: 4px; }
 .help p { margin: 0 0 10px; }
-.help-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.help h4 { margin: 24px 0 8px; font-size: 15px; color: var(--ink); letter-spacing: 0; }   /* 節標題要比快捷鍵的分組小標題醒目 */
+.help h4:first-child { margin-top: 0; }
+.help h5 { margin: 12px 0 2px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.help details { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; }
+.help summary { cursor: pointer; font-weight: 700; margin-bottom: 8px; }
+/* 頁簽釘在窗口內容區的頂上，下面的內容滾動時不跟著走 */
+.help-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin: -14px 0 14px; padding-top: 14px; position: sticky; top: -14px; z-index: 1; background: var(--surface); }
 .help-tabs button, .help-tabs button:hover { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 2px 2px 7px; margin-bottom: -1px; font-size: 15px; opacity: .65; }
 .help-tabs button:hover { opacity: 1; }
 .help-tabs button.on { border-bottom-color: var(--accent); color: var(--accent); font-weight: 700; opacity: 1; }
@@ -464,8 +472,9 @@ dialog.dlg.busy { width: auto; }
 .toast { display: flex; align-items: flex-start; gap: 10px; }
 .toast > span { white-space: pre-wrap; }
 .help table.keys { border-collapse: collapse; margin: 0 0 10px; }
-.help table.keys th { text-align: left; font-weight: 700; white-space: nowrap; padding: 2px 14px 2px 0; vertical-align: top; }
-.help table.keys td { padding: 2px 0; }
+.help table.keys th { text-align: left; font-weight: 700; white-space: nowrap; padding: 3px 18px 3px 0; vertical-align: top; width: 13.5em; }
+.help table.keys td { padding: 3px 0; }
+.help table.keys .set-sw { display: flex; }
 /* 標籤列很窄：篩選生效時漏斗讓位給清除鈕，「標籤」兩個字不折行 */
 #hf-tag { white-space: nowrap; padding-left: 2px; padding-right: 2px; }
 #hf-tag.on svg.i { display: none; }
