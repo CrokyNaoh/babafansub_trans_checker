@@ -26,6 +26,8 @@ body[data-theme="c"] {
   --easy: #7aa7b8; --miss: #ffa94d; --tip-bg: #2a2e38; --tip-ink: #e9e9ee; --tip-line: #3d424e; --on-accent: #1a1c22; --cd: #717e96; --cd-ghost: #7787a6; color-scheme: dark;
 }
 body { --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--surface)); --accent-line: color-mix(in srgb, var(--accent) 45%, var(--surface)); }
+/* 多處共用的值。--radius-s 要定義在 body 上（和 --radius 同一個元素），才會跟著外觀變 */
+body { --radius-s: max(3px, calc(var(--radius) - 2px)); --pop-shadow: 0 6px 20px rgba(0, 0, 0, .16); --alert-ink: #8a4b00; --alert-bg: #fff1d6; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -41,7 +43,7 @@ body { display: flex; flex-direction: column; font: var(--font)/1.6 "Microsoft J
 [lang=ja] { font-family: "BC Ja Dash", "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", sans-serif; }
 button, select, input, textarea { font: inherit; color: inherit; }
 svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
-button { border: 1px solid var(--btn-line); background: var(--btn); border-radius: max(3px, calc(var(--radius) - 2px)); padding: 3px 11px; cursor: pointer; transition: background .12s, border-color .12s; }
+button { border: 1px solid var(--btn-line); background: var(--btn); border-radius: var(--radius-s); padding: 3px 11px; cursor: pointer; transition: background .12s, border-color .12s; }
 button:hover { border-color: var(--accent-line); background: var(--accent-soft); }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
@@ -49,10 +51,12 @@ button.primary:hover { filter: brightness(1.08); background: var(--accent); }
 button.danger { color: var(--err); }
 button.big { font-size: 16px; padding: 9px 20px; display: inline-flex; align-items: center; gap: 8px; }
 /* 文字樣式的按鈕（術語譯名、跳到某一行、清除篩選、改用別的文件夾等） */
-button.link { border: 0; border-radius: 0; background: none; padding: 0; color: var(--accent); font-size: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+button.link { border: 0; border-radius: 0; background: none; padding: 0; color: var(--accent); font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
 button.link:hover { background: none; text-decoration-thickness: 2px; }
 button.mini { padding: 0 8px; font-size: 13px; }
-select, input[type=text] { border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); padding: 3px 8px; background: var(--btn); height: 30px; }
+select, input[type=text] { border: 1px solid var(--btn-line); border-radius: var(--radius-s); padding: 3px 8px; background: var(--btn); height: 30px; }
+/* 幾個輸入框共用的邊框、圓角、底色、字色；尺寸在各自的地方 */
+.col-pop .col-filter, #goto-pop input, #findbar input, .note-box, .item.mt input { border: 1px solid var(--btn-line); border-radius: var(--radius-s); background: var(--btn); color: var(--ink); }
 .muted { color: var(--muted); font-size: 13px; }
 .pad { padding: 18px; }
 .spacer { flex: 1; }
@@ -65,7 +69,7 @@ select, input[type=text] { border: 1px solid var(--btn-line); border-radius: max
 #bar .proj { border-color: transparent; background: transparent; font-weight: 700; font-size: 15px; max-width: 34vw; display: inline-flex; align-items: center; gap: 8px; padding-left: 4px; }
 #bar .proj:hover { background: var(--accent-soft); }
 #bar .proj #proj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge { font-size: 12px; font-weight: 700; padding: 0 8px; border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--accent); color: var(--on-accent); line-height: 1.7; flex: none; }
+.badge { font-size: 12px; font-weight: 700; padding: 0 8px; border-radius: var(--radius-s); background: var(--accent); color: var(--on-accent); line-height: 1.7; flex: none; }
 /* 階段的牌子：四個階段四種顏色（用戶 2026-12-29 選的 C2）。校對的橙黃、回看的綠和「校對改過」「回看改過」外框的顏色同一路 */
 .badge.st-first { background: #2f6fb5; color: #fff; }
 .badge.st-proof { background: #c98a00; color: #fff; }
@@ -103,27 +107,25 @@ body.has-proj .only-proj-block { display: flex; }
 /* 譯文列頭右端有「空白格顯示原文」開關時，兩邊各留出它的位置：標題仍然居中，篩選的字和清除鈕不會被它蓋住 */
 .row.head > .hx:has(.ghost-sw) { padding-right: 132px; padding-left: 132px; }
 /* 原文、譯文列頭上的文字篩選：列頭上只有漏斗和目前篩選的字，點列頭才在下面彈出輸入框 */
-.row.head > .hx { position: relative; display: flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer; }
-.row.head > .hx:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.row.head > .hx svg.i { width: 12px; height: 12px; opacity: .55; flex: none; }
-.row.head > .hx.on { color: var(--accent); background: var(--accent-soft); }
-.row.head > .hx.on svg.i { opacity: 1; fill: currentColor; }
+/* 三種可篩選的列頭（文字 .hx、下拉 .hf、行號 .hn）相同的部分寫在一起，各自不同的另寫 */
+.row.head > .hx, .row.head > .hf, .row.head > .hn { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.row.head > .hx { position: relative; gap: 5px; }
+.row.head > .hf { position: relative; align-content: center; gap: 3px; min-height: 0; }
+.row.head > .hx:hover, .row.head > .hf:hover, .row.head > .hn:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.row.head > .hx svg.i, .row.head > .hf svg.i, .row.head > .hn svg.i { width: 12px; height: 12px; opacity: .55; flex: none; }
+.row.head > .hx.on, .row.head > .hf.on, .row.head > .hn.on { color: var(--accent); background: var(--accent-soft); }
+.row.head > .hx.on svg.i, .row.head > .hf.on svg.i, .row.head > .hn.on svg.i { opacity: 1; fill: currentColor; }
 .hx-val { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
 .hx-val:empty { display: none; }
 /* 每個篩選自己的清除按鈕：只在這個篩選生效時出現 */
 .hx-x { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); font-size: 12px; line-height: 16px; cursor: pointer; position: relative; z-index: 1; }
 .hx-x:hover { background: var(--accent); color: var(--on-accent); }
 .row.head > .hx:not(.on) .hx-x, .row.head > .hf:not(.on) .hx-x { display: none; }
-.col-pop { position: fixed; z-index: 30; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--tip-line); border-radius: max(4px, var(--radius)); background: var(--tip-bg); box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+.col-pop { position: fixed; z-index: 30; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--tip-line); border-radius: max(4px, var(--radius)); background: var(--tip-bg); box-shadow: var(--pop-shadow); }
 .col-pop .hx-x { display: block; }
-.col-pop .col-filter { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--btn); color: var(--ink); font-size: 13px; }
+.col-pop .col-filter { flex: 1; min-width: 0; height: 26px; padding: 0 8px; font-size: 13px; }
 .col-pop .col-filter:focus { outline: 2px solid var(--accent-line); outline-offset: 0; }
 /* 列頭上的篩選：下拉框透明地蓋住整個列頭 */
-.row.head > .hf { position: relative; display: flex; align-items: center; align-content: center; justify-content: center; gap: 3px; min-height: 0; cursor: pointer; }
-.row.head > .hf:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.row.head > .hf svg.i { width: 12px; height: 12px; opacity: .55; }
-.row.head > .hf.on { color: var(--accent); background: var(--accent-soft); }
-.row.head > .hf.on svg.i { opacity: 1; fill: currentColor; }
 .hf select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 /* 列頭的下拉是透明的，焦點框要畫在列頭上（鍵盤操作時才看得到焦點在哪） */
 .row.head > .hf:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -137,18 +139,18 @@ body.has-proj .only-proj-block { display: flex; }
 #jump button.mini svg.i { width: 12px; height: 12px; }
 #jump button.mini.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .jump-row { position: relative; display: inline-flex; }
-#goto-pop { position: absolute; top: 28px; left: 0; z-index: 20; display: flex; align-items: center; gap: 5px; padding: 6px 9px; white-space: nowrap; border: 1px solid var(--tip-line); border-radius: max(4px, var(--radius)); background: var(--tip-bg); color: var(--muted); box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
-#goto-pop input { width: 78px; height: 26px; padding: 0 6px; text-align: center; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--btn); color: var(--ink); }
+#goto-pop { position: absolute; top: 28px; left: 0; z-index: 20; display: flex; align-items: center; gap: 5px; padding: 6px 9px; white-space: nowrap; border: 1px solid var(--tip-line); border-radius: max(4px, var(--radius)); background: var(--tip-bg); color: var(--muted); box-shadow: var(--pop-shadow); }
+#goto-pop input { width: 78px; height: 26px; padding: 0 6px; text-align: center; }
 #goto-pop kbd { font: inherit; font-size: 11.5px; padding: 0 5px; border: 1px solid var(--btn-line); border-radius: 3px; }
 #shown { color: var(--accent); font-weight: 700; }
 #shown:empty { display: none; }
 /* 查找和替換：進度欄下面展開的一行 */
 #findbar { align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 5px 14px; background: var(--chrome); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
 #findbar label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-#findbar input { width: 190px; height: 26px; padding: 0 8px; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--btn); color: var(--ink); }
+#findbar input { width: 190px; height: 26px; padding: 0 8px; }
 #findbar input:disabled { background: color-mix(in srgb, var(--muted) 12%, var(--btn)); }
 #findbar input:focus { outline: 2px solid var(--accent-line); outline-offset: 0; }
-#findbar .seg { display: inline-flex; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); overflow: hidden; }
+#findbar .seg { display: inline-flex; border: 1px solid var(--btn-line); border-radius: var(--radius-s); overflow: hidden; }
 #findbar .seg button { height: 24px; padding: 0 11px; border: 0; border-right: 1px solid var(--btn-line); border-radius: 0; background: var(--btn); font-size: 13px; color: var(--ink); }
 #findbar .seg button:last-child { border-right: 0; }
 #findbar .seg button.on { background: var(--accent); color: var(--on-accent); font-weight: 700; }
@@ -156,7 +158,7 @@ body.has-proj .only-proj-block { display: flex; }
 #findbar button:disabled { opacity: .4; cursor: default; }
 #find-count { min-width: 104px; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 #find-count.none { color: var(--err); }
-#find-note { padding: 1px 8px; border-radius: 3px; font-size: 12.5px; color: #8a4b00; background: #fff1d6; white-space: nowrap; }
+#find-note { padding: 1px 8px; border-radius: 3px; font-size: 12.5px; color: var(--alert-ink); background: var(--alert-bg); white-space: nowrap; }
 #findbar .x { border: 0; background: none; font-size: 19px; line-height: 1; color: var(--muted); padding: 0 5px; }
 #findbar .x:hover { color: var(--ink); background: var(--accent-soft); }
 /* 查找命中的字：黃底加細框；目前停在的那一處：橙底加粗框。只有底色和外框，不改字寬。
@@ -182,10 +184,9 @@ body.has-proj .only-proj-block { display: flex; }
 #meter { width: 170px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; flex: none; }
 #meter-fill { height: 100%; width: 0; border-radius: 3px; background: var(--accent); transition: width .3s; }
 #progress { font-variant-numeric: tabular-nums; }
-#status button.link { padding: 0 2px; font-size: inherit; }
+#status button.link { padding: 0 2px; }
 #btn-issues.on { color: var(--accent); font-weight: 700; }
 #shown #btn-clear-filters { margin-left: 8px; }
-#grid-wrap { position: relative; }
 #grid-empty { position: absolute; left: 0; right: 0; top: 120px; text-align: center; color: var(--muted); }
 /* 窗口窄時這一行的字和按鈕不折行（折了會一字一行、撐出按鈕框）；放不下就由右端的保存狀態縮短 */
 #progress, #shown, #jump, #jump button.mini, #jump > b { white-space: nowrap; flex: none; }
@@ -193,7 +194,7 @@ body.has-proj .only-proj-block { display: flex; }
 .saved { border: 0; background: none; padding: 1px 8px; font-size: 12.5px; color: var(--muted); max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved.ok { color: var(--ok); }
 .saved.pending { color: var(--ink-2); }
-.saved.warn { color: #8a4b00; background: #fff1d6; font-weight: 700; }
+.saved.warn { color: var(--alert-ink); background: var(--alert-bg); font-weight: 700; }
 .saved.bad { color: var(--on-accent); background: var(--err); font-weight: 700; }
 
 /* 主區域 */
@@ -215,17 +216,17 @@ body:not(.has-proj) #blocker { display: none; }
 .wd-list { margin-top: 16px; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow: auto; text-align: left; }
 .wd-item { display: flex; justify-content: space-between; align-items: baseline; gap: 24px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--btn); cursor: pointer; }
 .wd-item:hover { border-color: var(--accent); }
-.wd-item .muted { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.wd-item .muted { font-size: 12px; white-space: nowrap; }
 #work { display: none; flex: 1; min-width: 0; gap: var(--gap); padding: var(--gap); }
 body.has-proj #welcome { display: none; }
 body.has-proj #work { display: flex; }
 body.loading #work { pointer-events: none; opacity: .6; }
-#grid-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+#grid-wrap { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
 #grid { flex: 1; overflow-y: scroll; overflow-x: hidden; scrollbar-gutter: stable; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
-#panel { width: 350px; flex: none; overflow-y: auto; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
+#panel { font-size: 13.5px; width: 350px; flex: none; overflow-y: auto; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
 footer { padding: 2px 14px; border-top: 1px solid var(--line); background: var(--chrome); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 24px; font-size: 12.5px; }
 
-footer.retry { color: #8a4b00; background: #fff1d6; font-weight: 700; cursor: pointer; }
+footer.retry { color: var(--alert-ink); background: var(--alert-bg); font-weight: 700; cursor: pointer; }
 
 /* 表格：行號列像 Excel 的行標題，原文和譯文中間是狀態列 */
 .row { display: grid; grid-template-columns: 36px 64px minmax(0, 1fr) 68px minmax(0, 1fr); border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 40px; background: var(--row-a); }
@@ -254,11 +255,6 @@ i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 
 .chip-btn.on i.csw { box-shadow: 0 0 0 1px var(--on-accent); }
 .color-chip { display: inline-flex; align-items: center; white-space: nowrap; }
 /* 行號列頭的篩選小窗：file（帶輸入框，可能有幾百個）和顏色（只在統一階段） */
-.row.head > .hn { display: flex; align-items: center; justify-content: center; cursor: pointer; }
-.row.head > .hn:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.row.head > .hn svg.i { width: 12px; height: 12px; opacity: .55; }
-.row.head > .hn.on { color: var(--accent); background: var(--accent-soft); }
-.row.head > .hn.on svg.i { opacity: 1; fill: currentColor; }
 .col-pop.no-pop:focus { outline: none; }
 .col-pop.no-pop { overflow-y: auto; display: block; width: 250px; padding: 8px; font-size: 13px; color: var(--tip-ink); }
 .no-pop .np-sec + .np-sec { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--tip-line); }
@@ -299,7 +295,7 @@ i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 
 .p-mark { color: var(--trans); }
 .row.skip .c-ja, .row.skip .c-zh, .row.skip .c-proof { opacity: .6; }
 .row.active .c-st { background: transparent; }
-.mark-chip { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 3px 8px; border-radius: max(3px, calc(var(--radius) - 2px)); background: color-mix(in srgb, var(--trans) 12%, transparent); color: var(--trans); font-size: 13px; }
+.mark-chip { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 3px 8px; border-radius: var(--radius-s); background: color-mix(in srgb, var(--trans) 12%, transparent); color: var(--trans); font-size: 13px; }
 /* 檢查出的問題：一個三角感歎號，顏色是最高的級別，超過一種時旁邊有數字 */
 .p-alert { display: inline-flex; align-items: center; justify-content: flex-start; width: 22px; gap: 1px; }
 .p-alert b { font-size: 11px; font-weight: 700; line-height: 1; }
@@ -311,6 +307,8 @@ i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 
 .c-zh .edit { position: relative; flex: 1; min-height: 34px; }
 .c-zh .bd { min-height: 100%; color: var(--ink); font-family: inherit; }
 .c-zh textarea { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: 0; outline: 0; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: var(--ink); font-family: inherit; display: block; border-radius: 0; }
+/* 輸入法選字期間：光標實際停在看不見的拼音後面，先不顯示 */
+.c-zh textarea.ime { caret-color: transparent; }
 /* 選中的格子：像 Excel 一樣的粗邊框 */
 .c-zh .edit:focus-within { background: var(--surface); box-shadow: inset 0 0 0 2px var(--accent); }
 .c-zh textarea::selection { color: transparent; background: rgba(60, 130, 240, .3); }
@@ -356,7 +354,7 @@ i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 
 .mk-termMiss { text-decoration: underline wavy var(--miss); text-underline-offset: 4px; background: color-mix(in srgb, var(--miss) 16%, transparent); border-radius: 2px; }
 .mk-trans { text-decoration: underline dotted var(--trans); text-underline-offset: 4px; }
 
-#tip { position: fixed; z-index: 50; max-width: 420px; background: var(--tip-bg); color: var(--tip-ink); border: 1px solid var(--tip-line); border-radius: 6px; padding: 7px 11px; font-size: 13px; box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+#tip { position: fixed; z-index: 50; max-width: 420px; background: var(--tip-bg); color: var(--tip-ink); border: 1px solid var(--tip-line); border-radius: 6px; padding: 7px 11px; font-size: 13px; box-shadow: var(--pop-shadow); }
 .tip-item + .tip-item { border-top: 1px solid var(--tip-line); margin-top: 6px; padding-top: 6px; }
 .tip-text { white-space: pre-wrap; }
 .tip-item.t-err .tip-text, .tip-item.t-kana .tip-text { color: var(--err); font-weight: 700; }
@@ -385,14 +383,13 @@ i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 
 .p-head { padding: 10px 12px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .p-head b { font-size: 14px; }
 /* 右邊欄的正文比表格小一號（13.5 對 14.5），主次分明；本來就是小字的那些不動 */
-#panel { font-size: 13.5px; }
 #panel .note-box, #panel button.link { font-size: 13.5px; }
 .p-meta { padding: 2px 12px 0; font-size: 12.5px; color: var(--muted); }
 .p-meta.over { color: var(--err); font-weight: 700; }
 .p-actions button svg.i { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
 .p-actions { padding: 6px 12px 9px; display: flex; gap: 6px; flex-wrap: wrap; }
-.lock-note { margin: 0 12px 8px; padding: 5px 9px; border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--head); color: var(--ink-2); font-size: 13px; }
-.note-box { width: 100%; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); padding: 6px 8px; resize: vertical; min-height: 50px; background: var(--btn); color: var(--ink); line-height: 1.5; display: block; }
+.lock-note { margin: 0 12px 8px; padding: 5px 9px; border-radius: var(--radius-s); background: var(--head); color: var(--ink-2); font-size: 13px; }
+.note-box { width: 100%; padding: 6px 8px; resize: vertical; min-height: 50px; line-height: 1.5; display: block; }
 .term { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; padding: 2px 0; }
 .term-ja { color: var(--ink-2); }
 .term-ja::after { content: " →"; color: var(--muted); font-weight: 400; }
@@ -403,7 +400,7 @@ i.csw.rc.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 
 /* 「檢查」區裡的都是錯誤級別：紅字加粗（小標題本身不變色） */
 .issue.err, .issue.fmt { color: var(--err); font-weight: 700; }
 .issue button { font-weight: 400; }
-.sim, .hist { border: 1px solid var(--line); border-radius: max(3px, calc(var(--radius) - 2px)); padding: 6px 9px; margin-bottom: 6px; }
+.sim, .hist { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 6px 9px; margin-bottom: 6px; }
 .sim.conflict { border-color: var(--term); background: color-mix(in srgb, var(--term) 8%, var(--surface)); }
 .sim-head { display: flex; gap: 8px; align-items: center; margin-bottom: 2px; font-size: 12.5px; }
 .sim-head b { color: var(--warn); font-variant-numeric: tabular-nums; } .sim-head b.full { color: var(--ok); }
@@ -441,7 +438,7 @@ dialog.dlg.busy { width: auto; }
 .list .item { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .list .item:last-child { border-bottom: 0; }
 .list .item > div { flex: 1; min-width: 0; }
-.item.mt input { width: 150px; height: 28px; padding: 0 8px; border: 1px solid var(--btn-line); border-radius: max(3px, calc(var(--radius) - 2px)); background: var(--btn); color: var(--ink); }
+.item.mt input { width: 150px; height: 28px; padding: 0 8px; }
 .help { max-width: 40em; line-height: 1.75; }   /* 行太長不好讀：說明的正文限寬 */
 .help ul, .help ol { margin: 0 0 10px; padding-left: 20px; }
 .help ul li { margin-bottom: 4px; }
@@ -466,10 +463,9 @@ dialog.dlg.busy { width: auto; }
 /* 右下角的提示和鼠標懸浮框是同一種樣子，跟著外觀走（原來是黑底白字、錯誤整塊深紅，在淺色外觀裡太重；用戶 2026-12-30 選的 1c）。
    普通提示不帶色條；錯誤左邊一條紅色條，前面一個紅色的警告小圖標。
    色條不能用強調色區分種類：兩種外觀的強調色是粉色，和錯誤的紅色分不開 */
-.toast { background: var(--tip-bg); color: var(--tip-ink); border: 1px solid var(--tip-line); padding: 8px 14px; border-radius: 6px; max-width: 480px; box-shadow: 0 4px 14px rgba(0, 0, 0, .14); }
+.toast { background: var(--tip-bg); color: var(--tip-ink); border: 1px solid var(--tip-line); padding: 8px 14px; border-radius: 6px; max-width: 480px; box-shadow: 0 4px 14px rgba(0, 0, 0, .14); display: flex; align-items: flex-start; gap: 10px; }
 .toast.error { border-left: 4px solid var(--err); gap: 8px; }
 .toast.error > svg.i { flex: none; width: 17px; height: 17px; margin-top: 3px; color: var(--err); }
-.toast { display: flex; align-items: flex-start; gap: 10px; }
 .toast > span { white-space: pre-wrap; }
 .help table.keys { border-collapse: collapse; margin: 0 0 10px; }
 .help table.keys th { text-align: left; font-weight: 700; white-space: nowrap; padding: 3px 18px 3px 0; vertical-align: top; width: 13.5em; }
@@ -481,6 +477,6 @@ dialog.dlg.busy { width: auto; }
 #toasts .toast-x { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--muted) 22%, transparent); color: var(--tip-ink); font-size: 14px; line-height: 20px; cursor: pointer; }
 #toasts .toast-x:hover { background: color-mix(in srgb, var(--muted) 42%, transparent); }
 /* 導出結果、文件差異對話框裡的說明塊 */
-#export-result .export-warn { padding: 6px 9px; border-radius: max(3px, calc(var(--radius) - 2px)); background: color-mix(in srgb, var(--err) 9%, var(--surface)); }
+#export-result .export-warn { padding: 6px 9px; border-radius: var(--radius-s); background: color-mix(in srgb, var(--err) 9%, var(--surface)); }
 .diff-list { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; }
-.diff-list .diff-item { padding: 5px 9px; border: 1px solid var(--line); border-radius: max(3px, calc(var(--radius) - 2px)); font-size: 13px; overflow-wrap: anywhere; }
+.diff-list .diff-item { padding: 5px 9px; border: 1px solid var(--line); border-radius: var(--radius-s); font-size: 13px; overflow-wrap: anywhere; }

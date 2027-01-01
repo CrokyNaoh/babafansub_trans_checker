@@ -19,6 +19,13 @@
     return sel;
   }
 
+  // 單選的一組小按鈕裡添一個：點了之後整組只有它帶 on 類，再做這一組自己要做的事
+  function addChip(box, on, content, onPick) {
+    const b = h('button', { type: 'button', class: 'chip-btn' + (on ? ' on' : '') }, content);
+    b.addEventListener('click', () => { for (const x of box.children) x.classList.toggle('on', x === b); onPick(); });
+    box.append(b);
+  }
+
   // ---------- 導入 ----------
   // 項目設置來自表格的 info 頁簽，術語和錯詞庫照它寫的項目、密鑰向雲後台獲取；
   // 使用者只需要選自己的顏色和現在的階段（初翻另可選還沒翻譯的格子怎麼顯示）。
@@ -65,30 +72,20 @@
       if (ci < 0) { chosen = ALL; info.textContent = '這份表格沒有分配顏色，將加載全部 ' + countRows(ji) + ' 行'; return; }
       const counts = new Map();
       for (const r of rows.slice(1)) if (r.c[ji]) counts.set(r.c[ci] || '', (counts.get(r.c[ci] || '') || 0) + 1);
-      const pick = (value, btn) => {
-        chosen = value;
-        for (const b of chips.children) b.classList.toggle('on', b === btn);
-        info.textContent = '';
-      };
+      const pick = (value) => () => { chosen = value; info.textContent = ''; };
       for (const [name, n] of counts) {
         // 按鈕上帶這個顏色的小色塊（名字認不出的是灰色斜紋），找自己的顏色不用逐個讀字
-        const b = h('button', { type: 'button', class: 'chip-btn' }, name ? BC.ui.tint(h('i', { class: 'csw' }), name) : null, (name || '（未分配）') + ' ' + n + ' 行');
-        b.addEventListener('click', () => pick(name, b));
-        chips.append(b);
+        addChip(chips, false, [name ? BC.ui.tint(h('i', { class: 'csw' }), name) : null, (name || '（未分配）') + ' ' + n + ' 行'], pick(name));
       }
       // 「全部」只在整份不到一千行的小表格裡提供：大表格一個人不會翻全部，一次加載幾萬行也很慢
       const total = [...counts.values()].reduce((n, v) => n + v, 0);
-      if (total < ALL_MAX) {
-        const b = h('button', { type: 'button', class: 'chip-btn' }, '全部');
-        b.addEventListener('click', () => pick(ALL, b));
-        chips.append(b);
-      }
+      if (total < ALL_MAX) addChip(chips, false, '全部', pick(ALL));
       info.textContent = '請點擊自己負責的顏色';
     }
 
     // 階段：不設默認值，必須自己選
     let stage = null, ghost = false;
-    const STAGES = [['first', '初翻'], ['proof', '校對'], ['review', '回看']];
+    const STAGES = Object.entries(BC.dicts.STAGE_NAME).filter(([value]) => value !== 'unify');   // 統一不在可選項裡（見下面）
     const stageChips = h('div', { class: 'chips' });
     const ghostBox = h('div', { class: 'field', hidden: true });
     // 統一用的表格（有「回看留檔」列、而且裡面已經有內容，也就是回看稿已經匯總進來）：
@@ -110,13 +107,7 @@
       }
       stageChips.textContent = '';
       for (const [value, label] of STAGES) {
-        const b = h('button', { type: 'button', class: 'chip-btn' + (value === stage ? ' on' : '') }, label);
-        b.addEventListener('click', () => {
-          stage = value;
-          for (const x of stageChips.children) x.classList.toggle('on', x === b);
-          ghostBox.hidden = value !== 'first';
-        });
-        stageChips.append(b);
+        addChip(stageChips, value === stage, label, () => { stage = value; ghostBox.hidden = value !== 'first'; });
       }
       ghostBox.hidden = stage !== 'first';
     }
@@ -144,9 +135,7 @@
 
     const ghostChips = h('div', { class: 'chips' });
     for (const [value, label] of [[false, '留空'], [true, '顯示原文']]) {
-      const b = h('button', { type: 'button', class: 'chip-btn' + (value === ghost ? ' on' : '') }, label);
-      b.addEventListener('click', () => { ghost = value; for (const x of ghostChips.children) x.classList.toggle('on', x === b); });
-      ghostChips.append(b);
+      addChip(ghostChips, value === ghost, label, () => { ghost = value; });
     }
     ghostBox.append(h('span', null, '還沒翻譯的格子'), ghostChips, h('small', null, '灰色的原文改過才算譯文；只有標點的句子，光標經過就算。'));
     colorField.append(h('span', null, '我的顏色'), chips, info);
@@ -192,8 +181,8 @@
           pid: id, i: list.length, r: r.r, ja: j, zh: z, zh0: z, v1: at(r, cols.first), v2: at(r, cols.proof), v3: at(r, cols.review), note: at(r, cols.note), note0: at(r, cols.note),
           // 只在這裡判定這一次，之後跟著稿件保存，不會重新判定
           // 標了「回看去抄作業」的行，初翻和校對階段可以不處理，也先鎖上（標記可能不齊，可以手動解鎖）
-          lock: fixed || (stage !== 'review' && stage !== 'unify' && BC.dicts.rowMark({ note0: at(r, cols.note), dup: at(r, cols.dup) }).kind === 'copy'),
-          seen: fixed && (stage === 'proof' || stage === 'review'),
+          lock: fixed || (!BC.dicts.lateStage(stage) && BC.dicts.rowMark({ note0: at(r, cols.note), dup: at(r, cols.dup) }).kind === 'copy'),
+          seen: fixed && BC.dicts.countsSeen(stage),
           tag: at(r, cols.tag), dup: at(r, cols.dup), file: at(r, cols.file), ref: '', color: at(r, ci).trim(),
         });
       }
@@ -259,7 +248,7 @@
       try { current = !!(openHandle && who && (await openHandle.isSameEntry(it.handle))); } catch (e) { current = false; }
       if (current) listed = true;
       // 校對、回看階段的稿件按「看過」顯示進度（1.0 存的進度文件裡沒有這個數，仍顯示已譯）
-      const bySeen = who && (who.stage === 'proof' || who.stage === 'review') && Number.isInteger(who.seen);
+      const bySeen = who && BC.dicts.countsSeen(who.stage) && Number.isInteger(who.seen);
       const facts = [who && who.total ? (bySeen ? '已看 ' + who.seen : '已譯 ' + who.done) + ' / ' + who.total + ' 行' : '', '上次保存 ' + fmtTime(it.modified),
         it.twin ? '⚠ 這是上面某份稿件的副本' : '', who ? '' : '⚠ 讀不出來：可能正被別的程序開著，或不是譯稿台的進度文件'].filter(Boolean).join('　');
       box.append(h('div', { class: 'item' + (current ? ' cur' : '') },

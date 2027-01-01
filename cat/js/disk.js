@@ -16,7 +16,7 @@
   /** 稿件 → CSV 文字。稿件設置放在表頭最後一格，其餘就是普通的表格。 */
   function toCsv(data) {
     // 已譯和總行數的算法和界面上的進度一致：標了「回看去抄作業」的行，在初翻和校對階段不算
-    const review = ['review', 'unify'].includes(data.project && data.project.stage);
+    const review = BC.dicts.lateStage(data.project && data.project.stage);
     const counted = data.rows.filter((r) => review || BC.dicts.rowMark(r).kind !== 'copy');
     const meta = META + JSON.stringify({ format: 3, rev: data.rev || 0, savedAt: data.savedAt, done: counted.filter((r) => r.zh).length, seen: counted.filter((r) => r.seen).length, total: counted.length, project: data.project });
     const lines = [COLS.map((c) => c[0]).concat(meta).map(quote).join(',')];
@@ -87,25 +87,11 @@
     return { rev: meta.rev || 0, savedAt: meta.savedAt || 0, project: meta.project, rows, fields };
   }
 
-  /** 是否有讀寫權限。ask=true 時會跳出瀏覽器的授權詢問（必須由使用者的點擊觸發）。 */
-  async function permission(handle, ask) {
-    const opts = { mode: 'readwrite' };
-    try {
-      if ((await handle.queryPermission(opts)) === 'granted') return true;
-      return ask ? (await handle.requestPermission(opts)) === 'granted' : false;
-    } catch (e) { return false; }
-  }
+  /** 是否有讀寫權限，做法見 workdir.js 的同名函數（調用時才取：單元測試只加載本文件） */
+  const permission = (handle, ask) => BC.workdir.permission(handle, ask);
 
-  async function write(handle, data) {
-    const w = await handle.createWritable();
-    try {
-      await w.write(toCsv(data));
-      await w.close();
-    } catch (e) {
-      try { await w.abort(); } catch (_) { /* 已關閉 */ }
-      throw e;
-    }
-  }
+  /** 把稿件寫進進度文件，做法見 workdir.js 的 writeSafely（調用時才取，原因同上） */
+  const write = (handle, data) => BC.workdir.writeSafely(handle, () => toCsv(data));
 
   /** 文件最後被修改的時間，用來發現它是否被別的程序改過 */
   const mtime = async (handle) => (await handle.getFile()).lastModified;

@@ -3,6 +3,13 @@
   'use strict';
   const X = BC.xlsx;
 
+  // ---------- 翻譯階段 ----------
+  const STAGE_NAME = { first: '初翻', proof: '校對', review: '回看', unify: '統一' };
+  /** 校對或回看：格子一開始就填著上一稿，進度按「看過」算 */
+  const countsSeen = (stage) => stage === 'proof' || stage === 'review';
+  /** 回看或統一：抄作業的行要處理、算進度；刪掉的字另外標出來 */
+  const lateStage = (stage) => stage === 'review' || stage === 'unify';
+
   const NAMES = {
     ja: ['日本語原文', 'ja', '原文', '日文', '日本語'],
     zh: ['繁中翻譯', 'zh-hk', 'zh-tw', 'zh', '譯法', '譯文', '中文', '繁中'],
@@ -14,7 +21,6 @@
     proof: ['校對留檔'],
     first: ['初翻留檔'],
     note: ['備註', '备注', 'note'],
-    alt: ['其他可接受的譯法', '其他譯法', 'alt'],
   };
   const find = (header, key) => {
     const low = header.map((v) => String(v || '').trim().toLowerCase());
@@ -64,37 +70,6 @@
     if (byName.ja >= 0 && byName.zh >= 0) return Object.assign(byName, { named: true });
     if (header.length <= 3) return Object.assign({ ja: 0, zh: 1, color: -1, tag: -1, dup: -1, file: -1 }, extra, { named: false });
     return Object.assign({ ja: 4, zh: 5, color: 1, tag: 2, dup: 3, file: 0 }, extra, { named: false });
-  }
-
-  /** 術語表的行 → [{ ja, zh, alt[], note }]。有表頭就按表頭，沒有就當作 A 原文、B 譯法。 */
-  function parseTermRows(rows) {
-    if (!rows.length) return [];
-    const head = rows[0].c;
-    let ja = find(head, 'ja'), zh = find(head, 'zh');
-    const hasHeader = ja >= 0;
-    const alt = hasHeader ? find(head, 'alt') : -1;
-    const note = hasHeader ? find(head, 'note') : -1;
-    if (ja < 0) ja = 0;
-    if (zh < 0) zh = ja + 1;
-    const out = [];
-    for (const row of hasHeader ? rows.slice(1) : rows) {
-      const j = (row.c[ja] || '').trim(), z = (row.c[zh] || '').trim();
-      if (!j || !z) continue;
-      out.push({
-        ja: j, zh: z,
-        alt: alt >= 0 && row.c[alt] ? row.c[alt].split(/[\/／、,，\n]/).map((s) => s.trim()).filter(Boolean) : [],
-        note: note >= 0 ? (row.c[note] || '').trim() : '',
-      });
-    }
-    return out;
-  }
-
-  async function parseTermFile(buf) {
-    const wb = await X.open(buf);
-    if (!wb.sheets.length) throw new Error('術語表裡沒有工作表');
-    const list = parseTermRows(await X.readSheet(wb, 0));
-    if (!list.length) throw new Error('術語表的第一個工作表裡沒有讀到術語（需要「原文、譯法」兩列）');
-    return list;
   }
 
   const stripTags = (s) => X.unescapeXml(s.replace(/<(bpt|ept|ph|it|ut)\b[^>]*>[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>/g, '')).replace(/\r\n?/g, '\n');
@@ -203,8 +178,9 @@
    */
   function tableName(fileName, color) {
     const base = String(fileName || '').replace(/\.xlsx$/i, '');
-    const SUFFIX = /^(.*)_(?:初翻|校對|回看|統一)_\d{4}-\d{4}$/;
-    let name = base.replace(/^(.*_(?:初翻|校對|回看|統一)_\d{4}-\d{4})\s*\(\d+\)$/, '$1');
+    const stages = '(?:' + Object.values(STAGE_NAME).join('|') + ')';
+    const SUFFIX = new RegExp('^(.*)_' + stages + '_\\d{4}-\\d{4}$');
+    let name = base.replace(new RegExp('^(.*_' + stages + '_\\d{4}-\\d{4})\\s*\\(\\d+\\)$'), '$1');
     for (let m = SUFFIX.exec(name); m; m = SUFFIX.exec(name)) {
       name = m[1];
       if (color && name.endsWith('_' + color)) name = name.slice(0, -(color.length + 1));
@@ -212,5 +188,5 @@
     return name.trim() || base;
   }
 
-  BC.dicts = { tableName, rowMark, withMark, isFixedTag, MARK_TITLE, detectCols, parseTermRows, parseTermFile, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig };
+  BC.dicts = { STAGE_NAME, countsSeen, lateStage, tableName, rowMark, withMark, isFixedTag, MARK_TITLE, detectCols, parseTmx, buildTmx, parseInfo, termsFromJson, loadWorkbookConfig };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

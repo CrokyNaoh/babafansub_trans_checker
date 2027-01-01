@@ -24,6 +24,16 @@
   }
   const similarity = (a, b) => 1 - levenshtein(a, b) / Math.max(a.length, b.length, 1);
 
+  /** 最長公共子序列的長度表：dp[i][j] 是 A 從第 i 個字起、B 從第 j 個字起的公共長度。A、B 是按「字」拆好的數組 */
+  function lcsTable(A, B) {
+    const m = A.length, n = B.length;
+    const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+    return dp;
+  }
+
   function create() {
     const entries = [];           // { n, ja, zh, src, row }
     const exact = new Map();      // n -> [entry 下標]
@@ -105,10 +115,7 @@
     if (a === b || a.length > 400 || b.length > 400) return [];
     const A = Array.from(a), B = Array.from(b);
     const m = A.length, n = B.length;
-    const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
-    for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) {
-      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
+    const dp = lcsTable(A, B);
     const out = [];
     let i = 0, j = 0, pos = 0, cur = null;
     const open = () => { if (!cur) cur = { s: pos, e: pos, old: '' }; return cur; };
@@ -128,10 +135,7 @@
     // 按「字」比，不按 UTF-16 的單位比：罕用漢字、表情佔兩個單位，拆開比會把一個字劈成兩半，顯示成亂碼
     a = Array.from(a); b = Array.from(b);
     const m = a.length, n = b.length;
-    const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
-    for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) {
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
+    const dp = lcsTable(a, b);
     const out = [];
     const put = (ch, d) => {
       const last = out[out.length - 1];

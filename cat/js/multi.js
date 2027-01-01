@@ -311,8 +311,8 @@
     redoBtn.disabled = !((batch && !batch.done) || (row && !row.lock && BC.grid.canRedo(row)));
   }
 
-  /** 表格裡有了別的修改：剛貼入的那一批不能再整批撤銷，選中的範圍也取消 */
-  function touched() {
+  /** 表格裡有了別的修改：剛貼入的那一批作廢（不能再整批撤銷），選中的範圍也取消 */
+  function invalidate() {
     batch = null;
     clearSel();
   }
@@ -362,5 +362,5 @@
     sync();
   }
 
-  BC.multi = { init, reset, sync, touched, onKey, forced, stray, toPlain, toHtml, parsePlain, cellsFrom };
+  BC.multi = { init, reset, sync, invalidate, onKey, forced, stray, toPlain, toHtml, parsePlain, cellsFrom };
 })(typeof globalThis !== 'undefined' ? (globalThis.BC = globalThis.BC || {}) : this);

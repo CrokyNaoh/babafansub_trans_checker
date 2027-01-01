@@ -5,6 +5,8 @@
   const KEY = 'workDir';
   const CSV = '_譯文.csv';      // 進度文件：<稿件名>_譯文.csv
   const SRC = '_原表.xlsx';     // 導入時的表格副本：<稿件名>_原表.xlsx（導出時用）
+  /** 由進度文件的文件名取稿件名；不是進度文件的名字返回空字串 */
+  const draftName = (fileName) => (fileName.endsWith(CSV) ? fileName.slice(0, -CSV.length) : '');
   const TERMS = '本地術語_';    // 自己登記的術語：本地術語_<項目>.json（同一個項目的幾份稿件共用）
   const supported = typeof window !== 'undefined' && !!window.showDirectoryPicker && BC.zip.supported;
   const cancelled = (e) => e && e.name === 'AbortError';
@@ -14,13 +16,14 @@
   /** 文件名裡不能出現的字符換成底線 */
   const safeName = (name) => String(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
 
-  async function allowed(ask) {
-    if (!dir) return false;
+  /** 某個句柄（文件或文件夾）是否有讀寫許可。ask=true 時會跳出瀏覽器的授權詢問（必須由使用者的點擊觸發） */
+  async function permission(handle, ask) {
     try {
-      if ((await dir.queryPermission(RW)) === 'granted') return true;
-      return ask ? (await dir.requestPermission(RW)) === 'granted' : false;
+      if ((await handle.queryPermission(RW)) === 'granted') return true;
+      return ask ? (await handle.requestPermission(RW)) === 'granted' : false;
     } catch (e) { return false; }
   }
+  const allowed = async (ask) => !!dir && permission(dir, ask);
 
   /** 讀出上次選的文件夾（重開瀏覽器後可能還要再點一次允許） */
   async function load() {
@@ -35,9 +38,7 @@
     try { picked = await window.showDirectoryPicker({ id: 'babacat', mode: 'readwrite' }); }
     catch (e) { if (cancelled(e)) return false; throw e; }
     // 確實拿到讀寫許可之後才換過去；沒拿到就維持原來的文件夾
-    let ok = false;
-    try { ok = (await picked.queryPermission(RW)) === 'granted' || (await picked.requestPermission(RW)) === 'granted'; } catch (e) { ok = false; }
-    if (!ok) return false;
+    if (!(await permission(picked, true))) return false;
     await BC.store.put('kv', picked, KEY);
     dir = picked;
     granted = true;
@@ -62,7 +63,7 @@
       if (entry.kind !== 'file' || !name.endsWith(CSV)) continue;
       let modified = 0, size = 0;
       try { const f = await entry.getFile(); modified = f.lastModified; size = f.size; } catch (e) { continue; }
-      if (size) out.push({ name: name.slice(0, -CSV.length), fileName: name, handle: entry, modified });
+      if (size) out.push({ name: draftName(name), fileName: name, handle: entry, modified });
     }
     return out.sort((a, b) => b.modified - a.modified);
   }
@@ -84,11 +85,15 @@
     return (await handle.getFile()).size > 0;
   }
 
+  /** 覆寫整個文件，寫到一半出錯就放棄、拋出原來的錯誤。content 是返回內容（字符串或字節）的函數：打開寫入流之後才取 */
+  async function writeSafely(handle, content) {
+    const w = await handle.createWritable();
+    try { await w.write(content()); await w.close(); }
+    catch (e) { try { await w.abort(); } catch (_) { /* 已關閉 */ } throw e; }
+  }
   async function writeBytes(fileName, buf) {
     const handle = await dir.getFileHandle(fileName, { create: true });
-    const w = await handle.createWritable();
-    try { await w.write(buf); await w.close(); }
-    catch (e) { try { await w.abort(); } catch (_) { /* 已關閉 */ } throw e; }
+    await writeSafely(handle, () => buf);
   }
   const sameBytes = (a, b) => { const x = new Uint8Array(a), y = new Uint8Array(b); if (x.length !== y.length) return false; for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true; };
 
@@ -99,7 +104,7 @@
     const old = await readSource(name);
     if (old && old.byteLength) {
       if (sameBytes(old, buf)) return;
-      await writeBytes(safeName(name) + '_原表_' + BC.ui.stamp() + '.xlsx', old);
+      await writeBytes(safeName(name) + SRC.replace(/\.xlsx$/, '_' + BC.ui.stamp() + '.xlsx'), old);
     }
     await writeBytes(srcName(name), buf);
   }
@@ -178,5 +183,5 @@
   /** 存檔文件夾的句柄（已經允許使用時才給）：給選擇文件的窗口當起始位置用 */
   const handle = () => (ready() ? dir : null);
 
-  BC.workdir = { handle, supported, load, choose, grant, state, ready, list, csv, used, freeName, saveSource, readSource, saveCopy, owns, csvName, srcName, safeName, termsName, termsCopies, readText, writeText, removeFile };
+  BC.workdir = { writeSafely, permission, draftName, handle, supported, load, choose, grant, state, ready, list, csv, used, freeName, saveSource, readSource, saveCopy, owns, csvName, srcName, safeName, termsName, termsCopies, readText, writeText, removeFile };
 })(globalThis.BC = globalThis.BC || {});

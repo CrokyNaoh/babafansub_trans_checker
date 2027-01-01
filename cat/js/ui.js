@@ -178,16 +178,22 @@
     });
   }
 
+  /** 輸入框裡的字變了就做 fn；輸入法選字期間的拼音不算，選定或取消的那一刻（Chrome 在那之後沒有輸入事件）再做 */
+  function onTyped(box, fn) {
+    box.addEventListener('input', (ev) => { if (!ev.isComposing) fn(); });
+    box.addEventListener('compositionend', fn);
+  }
+
   const UNSUPPORTED = '這個瀏覽器不能用，請改用新版本的 Chrome 或 Edge 打開。';
   /** 表格是不是被擋住了（中間有要先處理的提示）：這時不能修改譯文 */
   const tableLocked = () => { const work = document.getElementById('work'); return !!(work && work.inert); };
   const LOCKED_TEXT = '現在不能修改譯文，請先處理表格中間的提示';
-  /** 本地術語的翻譯旁邊的小三角 */
   // 個人設置：記在這個瀏覽器裡，只有開和關兩種。讀寫不了（瀏覽器禁用了存儲）就當作關著
   const prefKey = (name) => 'babacat-pref-' + name;
   const pref = (name) => { try { return localStorage.getItem(prefKey(name)) === '1'; } catch (e) { return false; } };
   const setPref = (name, on) => { try { if (on) localStorage.setItem(prefKey(name), '1'); else localStorage.removeItem(prefKey(name)); } catch (e) { console.warn('設置沒存下來', e); } };
+  /** 本地術語的翻譯旁邊的小三角 */
   const mineMark = () => h('i', { class: 'mine-mark', title: '本地術語' });
 
-  BC.ui = { pref, setPref, h, icon, tint, colorChip, toast, guard, explain, download, fmtTime, fmtWhen, stamp, dialog, busy, pickFile, UNSUPPORTED, tableLocked, LOCKED_TEXT, mineMark };
+  BC.ui = { pref, setPref, h, icon, tint, colorChip, toast, guard, explain, download, fmtTime, fmtWhen, stamp, dialog, busy, pickFile, onTyped, UNSUPPORTED, tableLocked, LOCKED_TEXT, mineMark };
 })(globalThis.BC = globalThis.BC || {});

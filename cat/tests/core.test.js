@@ -190,15 +190,6 @@ test('dicts: 列辨識（表頭名稱優先；留檔與備註只按名稱認，�
   assert.deepEqual([unnamed.named, unnamed.ja, unnamed.zh, unnamed.proof, unnamed.first, unnamed.note], [false, 4, 5, -1, -1, -1]);
 });
 
-test('dicts: 術語表（有無表頭、其他可接受的譯法）', () => {
-  const r = (c) => ({ c });
-  assert.deepEqual(dicts.parseTermRows([r(['ja', 'zh-hk']), r(['灯村さん', '燈村先生', 'self']), r(['', 'x']), r(['空'])]),
-    [{ ja: '灯村さん', zh: '燈村先生', alt: [], note: '' }]);
-  assert.deepEqual(dicts.parseTermRows([r(['原文', '譯法', '其他可接受的譯法', '備註']), r(['先輩', '學長', '學姐/前輩', '按性別'])]),
-    [{ ja: '先輩', zh: '學長', alt: ['學姐', '前輩'], note: '按性別' }]);
-  assert.deepEqual(dicts.parseTermRows([r(['灯村', '燈村'])]), [{ ja: '灯村', zh: '燈村', alt: [], note: '' }]);
-});
-
 test('dicts: TMX 導出後可讀回，換行與特殊字符不變', () => {
   const pairs = [['「あ\n\u3000い」', '「啊\n\u3000咿」'], ['a<b>&c', 'x&y']];
   assert.deepEqual(dicts.parseTmx(dicts.buildTmx(pairs, 'ja-JP', 'zh-HK')), pairs);

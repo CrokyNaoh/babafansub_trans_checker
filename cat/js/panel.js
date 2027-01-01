@@ -63,14 +63,15 @@
   }
   /**
    * Ctrl+數字 能套用的譯文，按面板上從上到下的順序：先是「原文相同的其他行」裡帶「套用」按鈕的各組，接著是相似句。
-   * 一張帶按鈕的卡片一個號，從 1 連續排；相似句的譯文和前面某一組相同時沿用那個號。結果記在 row.picks，按鍵時從這裡取。
+   * 一張帶按鈕的卡片一個號，從 1 連續排；相似句的譯文和前面某一組相同時沿用那個號。結果寫進 row.picks（按鍵時從這裡取），同時返回。
+   * groups 是 dupGroups(row) 的結果。
    * 以前只有相似句有快捷鍵，原文完全相同、最該直接套用的反而只能用鼠標點
    */
-  function picksOf(row) {
+  function assignPicks(row, groups) {
     const list = [];
     const add = (zh) => { if (zh && !list.includes(zh)) list.push(zh); };
     if (!row.lock) {
-      for (const g of dupGroups(row).kinds) if (!g.same) add(g.zh);
+      for (const g of groups.kinds) if (!g.same) add(g.zh);
       if (row.hits && row.hitStamp === S.tmStamp) for (const hit of row.hits) add(hit.zh);
     }
     row.picks = list;
@@ -89,8 +90,8 @@
     if (rows.length > max) out.push(' 等 ' + rows.length + ' 行');
     return out;
   }
-  function dupList(row) {
-    const groups = dupGroups(row), picks = picksOf(row);
+  function dupList(row, groups) {
+    const picks = assignPicks(row, groups);
     if (!groups.total) return null;
     const cards = groups.kinds.map((g) => {
       // 原文不是一字不差（差在換行、全角空格、控制碼、注音讀音）時把它也列出來，免得不知道為什麼算相同
@@ -115,11 +116,11 @@
     return section('備註', mk.kind ? h('div', { class: 'mark-chip' }, BC.ui.icon(mk.kind === 'copy' ? 'copy' : 'paste'), BC.dicts.MARK_TITLE[mk.kind]) : null, box);
   }
 
-  function similar(row) {
+  function similar(row, groups) {
     const box = h('div', { class: 'sim-box' });
-    const show = (hits) => {
+    const show = (hits, dups) => {
       box.textContent = '';
-      const picks = picksOf(row);
+      const picks = assignPicks(row, dups);
       if (!hits.length) { box.append(h('div', { class: 'muted' }, '沒有相似度 60% 以上的句子')); return; }
       hits.forEach((hit) => {
         box.append(h('div', { class: 'sim' },
@@ -132,14 +133,14 @@
       });
     };
     // 這一行自己打字時，查詢結果不會變，直接用上次的，不必每按一鍵都重查
-    if (row.hits && row.hitStamp === S.tmStamp) { show(row.hits); return section('相似句', box); }
+    if (row.hits && row.hitStamp === S.tmStamp) { show(row.hits, groups); return section('相似句', box); }
     box.append(h('div', { class: 'muted' }, '查詢中…'));
     const my = ++seq;
     setTimeout(() => {
       if (my !== seq) return;
       row.hits = S.tm.query(row.ja, { min: 0.6, limit: 6, skip: (e) => e === row.tmEntry || (e.row != null && S.rows[e.row] && S.rows[e.row].dk === row.dk && row.dk !== '') });   // 已經列在「相同原文」裡的不重複列
       row.hitStamp = S.tmStamp;
-      show(row.hits);
+      show(row.hits, dupGroups(row));   // 查到時已經隔了一拍，分組重新算
     }, 0);
     return section('相似句', box);
   }
@@ -189,6 +190,11 @@
     const scroll = el.scrollTop;
     el.textContent = '';
     if (!row) { el.append(h('div', { class: 'muted pad' }, '點擊任一行開始')); return; }
+    const groups = dupGroups(row);
+    const mk = BC.dicts.rowMark(row);
+    // 認出了派發標記、但它不佔在備註第一行：標記來自「重複標記」列（備註區的標籤已經表示了），
+    // 或導入時備註裡的那行標記現在不在最前面了。這兩種情況不另列「重複標記」
+    const markNotInNote = !!mk.kind && !mk.head;
     const m = ck.measure(row.zh), mj = ck.measure(row.ja);
     const limit = S.proj.limit, lineLimit = S.proj.lineLimit;
     const parts = [
@@ -208,12 +214,12 @@
       noteBox(row),
       history(row),
       termList(row),
-      row.dup && !(BC.dicts.rowMark(row).kind && !BC.dicts.rowMark(row).head) ? section('重複標記', h('div', { class: 'sim-zh' }, row.dup)) : null,
+      row.dup && !markNotInNote ? section('重複標記', h('div', { class: 'sim-zh' }, row.dup)) : null,
       row.ref ? section('參考譯文', h('div', { class: 'sim' },
         h('div', { class: 'sim-head' }, h('span', { class: 'muted' }, '僅供參考'), row.lock ? null : btn('mini', '套用', () => BC.grid.setZh(row, row.ref))),
         h('div', { class: 'sim-zh' }, row.ref))) : null,
-      dupList(row),
-      similar(row),
+      dupList(row, groups),
+      similar(row, groups),
     ];
     el.append(...parts.filter(Boolean));
     el.scrollTop = scroll;

@@ -19,8 +19,16 @@
   const newDisk = (handle, granted) => ({ handle: handle || null, granted: !!granted, ready: false, rev: -1, time: 0, error: '', mtime: 0, outside: false, foreign: false });
   const S = {
     proj: null, rows: [], C: null, T: null, tm: null, active: null,
-    filter: 'all', affected: null, snapRev: null,
+    filter: 'all', speaker: '', fja: '', fzh: '', ffile: '', fcolor: '', affected: null,   // 各項篩選條件
     errDict: null, errMeta: { time: 0 }, terms: null,
+    mine: [], mineConflicts: null,     // 自己登記的術語，以及其中和統一表譯名不同的
+    find: null, dups: null,            // 查找欄的狀態（find.js 設）、重複句分組（grid.js 設）
+    tmStamp: 0,                        // 加一就讓各行記著的相似句結果作廢
+    lastPull: 0, pullError: false, denied: false,   // 上次取詞庫的時間、打開時沒取到、後台不認這個項目
+    // quiet：後台更新詞庫期間為 true，refreshChecks 只重新標色、不重新套用篩選（見 autoUpdate）。
+    // 它是跨 await 的全局旗標：這段期間別處觸發的 refreshChecks（例如使用者改本地術語）同樣不會重新套用篩選，這是已知情況
+    quiet: false,
+    snapMark: '', snapSafe: false,     // 上一個還原點的「稿件 id:內容指紋」，以及它是不是保命還原點
     disk: newDisk(null, false),
     onEdit, onCommit, onLock: () => syncFilterOptions(), onFilter: () => applyFilter(), onGhost: () => guard(toggleGhost)(),
   };
@@ -249,20 +257,31 @@
     else if (S.disk.rev !== (S.proj.rev || 0) && !diskTimer && !diskRun) scheduleDisk();
   }
 
-  /** 留一個還原點；內容和上一個相同就不重複留。strict=true 時失敗會拋錯。 */
-  async function snapshot(strict) {
+  /** 組一筆還原點紀錄：t 是時間，safe 表示保命還原點 */
+  const snapRecord = (proj, rows, t, safe) => ({ pid: proj.id, t, done: rows.filter((r) => r.zh).length, zh: rows.map((r) => str(r.zh)), note: rows.map((r) => str(r.note)), lock: rows.map((r) => !!r.lock), safe });
+
+  /** 留一個還原點；內容和上一個相同就不重複留。safe=true 表示保命還原點（大改動之前留的），這時留不成會拋錯。 */
+  async function snapshot(safe) {
     if (!S.proj) return;
     const proj = S.proj, mark = proj.id + ':' + contentHash(S.rows);
     // 內容沒變就不重複留。但大改動之前要的是「保命」還原點：上一個若只是定時留的（很快會被擠掉），仍要再留一個
-    if (S.snapRev === mark && (strict !== true || S.snapSafe)) return;
+    if (S.snapMark === mark && (safe !== true || S.snapSafe)) return;
     try {
-      await store.addSnapshot({ pid: proj.id, t: Date.now(), done: S.rows.filter((r) => r.zh).length, zh: S.rows.map((r) => r.zh), note: S.rows.map((r) => r.note), lock: S.rows.map((r) => !!r.lock), safe: strict === true }, SNAP_KEEP, SNAP_KEEP_SAFE);
-      S.snapRev = mark;
-      S.snapSafe = strict === true;
+      await store.addSnapshot(snapRecord(proj, S.rows, Date.now(), safe === true), SNAP_KEEP, SNAP_KEEP_SAFE);
+      S.snapMark = mark;
+      S.snapSafe = safe === true;
     } catch (e) {
-      if (strict === true) { console.error('還原點寫入失敗', e); throw new Error('沒能留下還原點，已取消操作。請聯絡負責人。'); }
       console.error('還原點寫入失敗', e);
+      if (safe === true) throw new Error('沒能留下還原點，已取消操作。請聯絡負責人。');
     }
+  }
+
+  /** 整批改了譯文之後：舊的相似句結果和整批貼入的撤銷作廢，全部行重查一遍（重複句的標記要看其他行，不能只重畫改動的行），再保存 */
+  function recheckAndSave() {
+    BC.grid.bumpTm();
+    BC.multi.invalidate();
+    BC.grid.recheckAll();
+    return saveNow();
   }
 
   /** 退回到某個還原點：先替目前狀態留一個還原點（留不成就不做），再套用 */
@@ -282,14 +301,11 @@
         row.zh = zh;
         row.note = note;
         row.lock = lock;
-        if (row.tmEntry) row.tmEntry.zh = zh;
+        BC.grid.syncTm(row);
         dirty.add(row);
         n++;
       });
-      S.tmStamp = (S.tmStamp || 0) + 1;   // 譯文整批變了：各行記著的相似句結果作廢，不然會把舊譯法填回去
-      BC.multi.touched();   // 剛才整批貼入的不能再整批撤銷
-      BC.grid.recheckAll();   // 全部重查一遍：重複句的標記要看其他行，不能只重畫改動的行
-      await saveNow();
+      await recheckAndSave();
       applyFilter(); updateBar();
       return n;
     } finally { lockUi(false); }
@@ -318,8 +334,8 @@
 
   /** 把進度文件裡的內容留成一個保命還原點（要用別的內容蓋掉它之前） */
   async function snapshotOfFile(proj, rows) {
-    await store.addSnapshot({ pid: proj.id, t: Date.now() + 1, done: rows.filter((r) => r.zh).length, zh: rows.map((r) => str(r.zh)), note: rows.map((r) => str(r.note)), lock: rows.map((r) => !!r.lock), safe: true }, SNAP_KEEP, SNAP_KEEP_SAFE);
-    S.snapRev = '';   // 多了一個保命點，舊的可能被擠掉：下次要留還原點時不能再當作「已經留過」
+    await store.addSnapshot(snapRecord(proj, rows, Date.now() + 1, true), SNAP_KEEP, SNAP_KEEP_SAFE);
+    S.snapMark = '';   // 多了一個保命點，舊的可能被擠掉：下次要留還原點時不能再當作「已經留過」
   }
 
   /**
@@ -371,6 +387,12 @@
     });
   }
 
+  /** 進度文件和備份核對通過：記下文件狀態，並把這份內容記為比對基準 */
+  function markSynced(d, proj, hash, savedAt) {
+    d.ready = true; d.rev = proj.rev || 0; d.time = savedAt || Date.now();
+    return putFileState(proj.id, hash, d.time);
+  }
+
   /** 讓進度文件和瀏覽器備份對齊。完成前不會寫入進度文件；有疑問時停下來等使用者處理。 */
   async function syncDisk() {
     const d = S.disk, proj = S.proj;
@@ -400,8 +422,7 @@
           if (inFile && !row.seen) { row.seen = true; dirty.add(row); BC.grid.refreshRow(row); gained = true; }
           else if (row.seen && !inFile) behind = true;
         });
-        d.ready = true; d.rev = proj.rev || 0; d.time = data.savedAt || Date.now();
-        await putFileState(proj.id, fileHash, d.time);
+        await markSynced(d, proj, fileHash, data.savedAt);
         if (gained) { await flush(); updateBar(); }
         if (gained || behind) scheduleDisk();   // 文件裡的記錄不全：照常的節奏補寫一次
         return;
@@ -419,8 +440,7 @@
       if (!use) { d.error = '進度文件和這台電腦裡的備份不同，還沒決定用哪一份'; return; }
       if (use === 'file') {
         await adoptFile(data);
-        d.ready = true; d.rev = proj.rev || 0; d.time = data.savedAt || Date.now();
-        await putFileState(proj.id, fileHash, d.time);
+        await markSynced(d, proj, fileHash, data.savedAt);
         if (!asked) toast('進度文件在別處被修改過（' + fmtTime(data.savedAt) + ' 保存），已加載進度文件的內容；原本的內容留在還原點裡');
       } else {
         if (asked) {
@@ -597,6 +617,8 @@
   // 工具本身不帶任何項目設置和詞庫，都以雲後台為準：
   // 錯詞庫全組共用；項目的標籤和術語用 info 頁簽裡的「項目」「密鑰」去取。取到後保存在本機，定期更新。
   const api = (path) => BC.config.apiBase.replace(/\/+$/, '') + '/' + path;
+  /** 某個項目在雲後台的地址；who 帶 project 和 code，tail 是後面的子路徑（可省略） */
+  const projectUrl = (who, tail) => api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code) + (tail ? '/' + tail : ''));
   const remote = () => (S.proj && S.proj.remote && S.proj.remote.project && S.proj.remote.code ? S.proj.remote : null);
   // 項目的標籤來自雲後台（和術語一起取回、一起緩存）；舊版稿件裡存的標籤只在還沒取到時暫用
   const projectTags = () => (S.terms && Array.isArray(S.terms.tags) ? S.terms.tags : (S.proj && S.proj.tags) || []);
@@ -768,7 +790,7 @@
   async function doPushMine() {
     const who = remote(), proj = S.proj;
     if (!who) return;
-    const url = api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code) + '/myterms');
+    const url = projectUrl(who, 'myterms');
     try {
       const todo = BC.myterms.unsent(await syncMine(proj));
       for (let at = 0; at < todo.length; at += BC.myterms.BATCH) {
@@ -834,7 +856,7 @@
     compileDicts();
     BC.grid.recheckAll();
     syncFilterOptions();
-    if (!S.quiet) applyFilter();
+    if (!S.quiet) applyFilter();   // 後台更新期間不重套篩選（S.quiet 的說明見 S 的聲明處）
     updateBar();
   }
 
@@ -854,6 +876,9 @@
     } finally { clearTimeout(timer); }
   }
 
+  /** 向雲後台取一份 JSON；wait 同 fetchBytes */
+  const fetchJson = async (url, wait) => JSON.parse(new TextDecoder('utf-8').decode(await fetchBytes(url, wait)));
+
   /**
    * 導入前問一次雲後台：表格 info 頁簽裡的項目和密鑰認不認。
    * 只有雲後台明確說不認（404）才返回 true；連不上、超時、服務器出錯都當作「不知道」，照常導入（沒網也要能開工）。
@@ -861,7 +886,7 @@
    */
   async function accessDenied(info) {
     if (!info || !info.project || !info.code) return false;
-    try { await fetchBytes(api('tool/project/' + encodeURIComponent(info.project) + '/' + encodeURIComponent(info.code)), 8000); return false; }
+    try { await fetchBytes(projectUrl(info), 8000); return false; }
     catch (e) { return !!(e && e.denied); }
   }
 
@@ -877,27 +902,26 @@
     };
     if (!S.proj) return out;
     const proj = S.proj, who = remote();
-    const json = async (url) => JSON.parse(new TextDecoder('utf-8').decode(await fetchBytes(url)));
-    try {
-      // 錯詞庫和術語一樣要項目和密鑰才取得到（不對外公開）
-      if (!who) throw Object.assign(new Error('這份稿件沒有項目和密鑰'), { denied: true });
-      const dict = await json(api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code) + '/errdict'));
-      if (S.proj === proj) {
-        // 內容沒變就只記下檢查時間，不重查全部行（否則正在打字的行可能被篩選掉、焦點跑掉）
-        // 手上有內容、取回來的卻是空的：多半是雲後台出了故障，不能拿空的蓋掉好的（標記會全部消失）
-        const size = (d) => (d && d.err && d.warn ? Object.keys(d.err).length + Object.keys(d.warn).length : 0);
-        if (size(S.errDict) && !size(dict)) throw new Error('取回的錯詞庫是空的，沒有採用');
-        if (S.errDict && JSON.stringify(dict) === JSON.stringify(S.errDict)) S.errMeta.time = Date.now();
-        else { await setErrDict(dict); out.err = true; }
-      }
-    } catch (e) { fail('錯詞庫', e); }
-    if (who) {
+    // 錯詞庫和術語一樣要項目和密鑰才取得到（不對外公開）
+    if (!who) fail('錯詞庫', Object.assign(new Error('這份稿件沒有項目和密鑰'), { denied: true }));
+    else {
       try {
-        const data = await json(api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code)));
+        const dict = await fetchJson(projectUrl(who, 'errdict'));
+        if (S.proj === proj) {
+          // 內容沒變就只記下檢查時間，不重查全部行（否則正在打字的行可能被篩選掉、焦點跑掉）
+          // 手上有內容、取回來的卻是空的：多半是雲後台出了故障，不能拿空的蓋掉好的（標記會全部消失）
+          const size = (d) => (d && d.err && d.warn ? Object.keys(d.err).length + Object.keys(d.warn).length : 0);
+          if (size(S.errDict) && !size(dict)) throw new Error('取回的錯詞庫是空的，沒有採用');
+          if (S.errDict && JSON.stringify(dict) === JSON.stringify(S.errDict)) S.errMeta.time = Date.now();
+          else { await setErrDict(dict); out.err = true; }
+        }
+      } catch (e) { fail('錯詞庫', e); }
+      try {
+        const data = await fetchJson(projectUrl(who));
         const list = BC.dicts.termsFromJson(data.terms);
         const tags = Array.isArray(data.tags) ? data.tags.map(String) : [];
-        if (S.proj === proj && S.terms && (S.terms.list || []).length && !list.length) throw new Error('取回的術語表是空的，沒有採用');
         if (S.proj === proj) {
+          if (S.terms && (S.terms.list || []).length && !list.length) throw new Error('取回的術語表是空的，沒有採用');
           const same = S.terms && JSON.stringify(list) === JSON.stringify(S.terms.list) && JSON.stringify(tags) === JSON.stringify(S.terms.tags || null);
           if (same) S.terms.time = Date.now();
           else out.terms = await setTerms(list, { tags });
@@ -935,7 +959,9 @@
     const gap = S.denied ? DENIED_RETRY_MS : UPDATE_MS;
     if (onOpen !== true && S.lastPull && Date.now() - S.lastPull < gap) return;
     const proj = S.proj;
-    S.quiet = true;    // 後台更新：詞庫變了只重新標色，不重新套用篩選，免得正在打字的行被篩掉
+    // 後台更新：詞庫變了只重新標色，不重新套用篩選，免得正在打字的行被篩掉。
+    // 旗標要到下面整個更新（含多次等待網絡和文件）結束才放下，期間任何地方調用 refreshChecks 都受它影響
+    S.quiet = true;
     let r;
     try { r = await updateSources(); } catch (e) { console.error('詞庫更新失敗', e); r = { failed: [errText(e)], broken: true }; } finally { S.quiet = false; }
     if (S.proj !== proj) return;
@@ -1004,7 +1030,7 @@
     const tms = all.filter((t) => t.id[0] !== 'p');
     if (S.proj !== proj) return tms;
     buildTm(tms);
-    S.tmStamp = (S.tmStamp || 0) + 1;   // 記憶庫變了，之前查到的相似句作廢
+    BC.grid.bumpTm();   // 記憶庫變了，之前查到的相似句作廢
     if (S.active) BC.panel.render(S.active);
     return tms;
   }
@@ -1064,7 +1090,7 @@
       dirty.clear();
       S.proj = proj;
       S.rows = recs.map(runtime(id));
-      S.affected = null; S.filter = 'all'; S.speaker = ''; S.fja = ''; S.fzh = ''; S.ffile = ''; S.fcolor = ''; S.snapRev = null;
+      S.affected = null; resetFilters(); S.snapMark = '';
       BC.find.close();
       S.terms = terms;
       S.mine = mine;
@@ -1112,7 +1138,7 @@
   }
 
   // 「統一」是負責人最後做的一步，一般組員看不到：只有表格的「回看留檔」列有內容時，導入時才有這個選項
-  const STAGE_NAME = { first: '初翻', proof: '校對', review: '回看', unify: '統一' };
+  const STAGE_NAME = BC.dicts.STAGE_NAME;
   /** 階段的小牌子：頁面左上角、「我的稿件」、首頁列表都用它，顏色跟著階段走 */
   const stageBadge = (stage) => { const st = STAGE_NAME[stage] ? stage : 'first'; return h('span', { class: 'badge st-' + st }, STAGE_NAME[st]); };
 
@@ -1130,10 +1156,10 @@
 
   function syncFilterOptions() {
     const stage = S.proj.stage || 'first';
-    const show = { affected: !!S.affected, locked: S.rows.some((r) => r.lock), proofChanged: stage !== 'first', reviewChanged: stage === 'review' || stage === 'unify', unifyChanged: stage === 'unify' };
+    const show = { affected: !!S.affected, locked: S.rows.some((r) => r.lock), proofChanged: stage !== 'first', reviewChanged: BC.dicts.lateStage(stage), unifyChanged: stage === 'unify' };
     for (const name in show) document.querySelector('#filter option[value=' + name + ']').hidden = !show[name];
     document.getElementById('btn-weekly').hidden = stage === 'unify';   // 統一階段沒有週報
-    document.getElementById('btn-next-unseen').hidden = !(stage === 'proof' || stage === 'review');   // 「未看」只在校對、回看階段有
+    document.getElementById('btn-next-unseen').hidden = !BC.dicts.countsSeen(stage);   // 「未看」只在校對、回看階段有
     // 抄作業、貼答案的行不做成篩選（一大段裡會夾著沒標的行，篩出來讀不通），改成「跳到下一處」
     for (const kind of ['copy', 'paste']) document.getElementById('btn-next-' + kind).hidden = !S.rows.some((r) => BC.dicts.rowMark(r).kind === kind);
     document.querySelector('#filter option[value=affected]').textContent = '術語有變動' + (S.affected ? '（' + S.affected.size + '）' : '');
@@ -1175,15 +1201,12 @@
         if (row.lock) { out.locked++; continue; }
         olds.push({ pid: row.pid, i: row.i, t: now, zh: row.zh });
         row.zh = parts.join(to);
-        if (row.tmEntry) row.tmEntry.zh = row.zh;
+        BC.grid.syncTm(row);
         dirty.add(row);
         out.cells++; out.hits += parts.length - 1;
       }
       if (!out.cells) return out;
-      S.tmStamp = (S.tmStamp || 0) + 1;   // 各行記著的相似句結果作廢，不然會把剛換掉的舊譯法填回去
-      BC.multi.touched();   // 剛才整批貼入的不能再整批撤銷
-      BC.grid.recheckAll();
-      await saveNow();
+      await recheckAndSave();
       for (const rec of olds) store.addHistory(rec).catch((e) => console.error('歷史紀錄寫入失敗', e));
       applyFilter(); updateBar();
       return out;
@@ -1230,31 +1253,31 @@
     }
     toast('沒有別處了');
   }
-  /** 跳到下一個還沒翻譯的格子（不算初翻、校對階段可以不處理的抄作業行）；到底了從頭再找 */
-  function jumpTodo() {
-    // 只在看得見的行裡找：正按標籤或文字篩著的時候，不會為了跳過去把篩選清掉
-    const R = S.rows, n = R.length, from = S.active ? S.active.i : -1;
-    let hiddenTodo = 0;
-    for (let k = 1; k <= n; k++) {
-      const row = R[(from + k) % n], st = BC.grid.status(row);
-      if (st.done || st.skip) continue;
-      if (row.el.hidden) { hiddenTodo++; continue; }
-      jumpTo(row.i); return;
-    }
-    toast(hiddenTodo ? '目前篩選出來的行裡沒有未翻譯的了（篩選之外還有 ' + hiddenTodo + ' 行）' : '沒有未翻譯的行了');
-  }
-
-  /** 校對、回看階段：跳到下一個還沒看過的行（在一格裡待過再離開才算看過）。和「未翻譯」一樣只在看得見的行裡找 */
-  function jumpUnseen() {
+  /**
+   * 從目前這一行往下找下一個符合 isWanted 的行並跳過去；到底了從頭再找。
+   * 只在看得見的行裡找：正按標籤或文字篩著的時候，不會為了跳過去把篩選清掉。
+   * 找不到時提示：篩選之外還有符合的用 hiddenText(行數)，完全沒有用 noneText
+   */
+  function jumpNext(isWanted, noneText, hiddenText) {
     const R = S.rows, n = R.length, from = S.active ? S.active.i : -1;
     let hidden = 0;
     for (let k = 1; k <= n; k++) {
       const row = R[(from + k) % n];
-      if (row.seen || BC.grid.status(row).skip) continue;
+      if (!isWanted(row)) continue;
       if (row.el.hidden) { hidden++; continue; }
       jumpTo(row.i); return;
     }
-    toast(hidden ? '目前篩選出來的行都看過了（篩選之外還有 ' + hidden + ' 行沒看）' : '所有行都看過了');
+    toast(hidden ? hiddenText(hidden) : noneText);
+  }
+  /** 跳到下一個還沒翻譯的格子（不算初翻、校對階段可以不處理的抄作業行） */
+  function jumpTodo() {
+    jumpNext((row) => { const st = BC.grid.status(row); return !st.done && !st.skip; },
+      '沒有未翻譯的行了', (n) => '目前篩選出來的行裡沒有未翻譯的了（篩選之外還有 ' + n + ' 行）');
+  }
+  /** 校對、回看階段：跳到下一個還沒看過的行（在一格裡待過再離開才算看過） */
+  function jumpUnseen() {
+    jumpNext((row) => !row.seen && !BC.grid.status(row).skip,
+      '所有行都看過了', (n) => '目前篩選出來的行都看過了（篩選之外還有 ' + n + ' 行沒看）');
   }
 
   /** 跳到某一行；如果它被目前的篩選隱藏了，先清掉篩選 */
@@ -1301,11 +1324,22 @@
     const sel = document.getElementById('filter');
     mark('hf-tag', !!S.speaker, S.speaker ? '只看標籤：' + S.speaker : '按標籤篩選');
     mark('hf-state', S.filter !== 'all', S.filter !== 'all' ? '只看：' + sel.options[sel.selectedIndex].textContent : '按狀態篩選');
-    const issues = document.getElementById('btn-issues');   // 進度欄的「有提示 N」跟著篩選走，不管是從哪裡改的
-    if (issues) { issues.classList.toggle('on', S.filter === 'issue'); issues.title = S.filter === 'issue' ? '正在只看有提示的行，再點一下恢復' : '只看有提示的行'; }
+    paintIssueButton();   // 進度欄的「有提示 N」跟著篩選走，不管是從哪裡改的
+  }
+  /** 按目前的篩選設「有提示」按鈕的樣式和說明（按鈕還沒建出來時不做事） */
+  function paintIssueButton() {
+    const el = document.getElementById('btn-issues');
+    if (!el) return;
+    const on = S.filter === 'issue';
+    el.classList.toggle('on', on);
+    el.title = on ? '正在只看有提示的行，再點一下恢復' : '只看有提示的行';
+  }
+  /** 只清篩選條件的狀態，下拉框和表格由調用方處理 */
+  function resetFilters() {
+    S.filter = 'all'; S.speaker = ''; S.fja = ''; S.fzh = ''; S.ffile = ''; S.fcolor = '';
   }
   function clearFilters() {
-    S.filter = 'all'; S.speaker = ''; S.fja = ''; S.fzh = ''; S.ffile = ''; S.fcolor = '';
+    resetFilters();
     document.getElementById('filter').value = 'all';
     document.getElementById('speaker').value = '';
     applyFilter();
@@ -1315,13 +1349,14 @@
     if (!S.proj) return;
     const st = BC.grid.stats();
     // 校對、回看階段的格子一開始就填著上一稿，按「有沒有內容」算一打開就是 100%：這兩個階段改按「看過」算
-    const bySeen = S.proj.stage === 'proof' || S.proj.stage === 'review';
+    const bySeen = BC.dicts.countsSeen(S.proj.stage);
     const got = bySeen ? st.seen : st.done;
     const pct = st.total ? Math.floor((got / st.total) * 100) : 0;
     // 「有提示 N」可以點：點一下只看這些行，再點一下恢復
-    const issueBtn = h('button', { type: 'button', class: 'link' + (S.filter === 'issue' ? ' on' : ''), id: 'btn-issues', title: S.filter === 'issue' ? '正在只看有提示的行，再點一下恢復' : '只看有提示的行',
+    const issueBtn = h('button', { type: 'button', class: 'link', id: 'btn-issues',
       onclick: () => { S.filter = S.filter === 'issue' ? 'all' : 'issue'; document.getElementById('filter').value = S.filter; applyFilter(); updateBar(); } }, '有提示 ' + st.issue);
     document.getElementById('progress').replaceChildren((bySeen ? '已看 ' : '已譯 ') + got + ' / ' + st.total + '（' + pct + '%）　', issueBtn, st.skip ? '　抄作業行 ' + st.skip + '（回看時處理）' : '');
+    paintIssueButton();   // 按鈕是剛建的，放進頁面後設上狀態
     document.getElementById('meter-fill').style.width = (st.total ? (got / st.total) * 100 : 0) + '%';
     // 狀態篩選的下拉裡，按原因分開的各項帶上行數；一行都沒有的不列出來（正選著的那一項除外）
     for (const opt of document.querySelectorAll('#filter option[data-name]')) {
@@ -1348,7 +1383,7 @@
   const verNum = (v) => { const m = /^(\d{1,4})\.(\d{1,4})$/.exec(String(v == null ? '' : v)); return m ? [+m[1], +m[2]] : null; };
   const verLess = (a, b) => { const x = verNum(a), y = verNum(b); return !!x && !!y && (x[0] < y[0] || (x[0] === y[0] && x[1] < y[1])); };
   const toolVersion = () => (verNum(BC.config.version) ? BC.config.version : '');
-  const releaseUrl = (tail) => { const who = remote(); return who ? api('tool/project/' + encodeURIComponent(who.project) + '/' + encodeURIComponent(who.code) + '/' + tail) : ''; };
+  const releaseUrl = (tail) => { const who = remote(); return who ? projectUrl(who, tail) : ''; };
   let releaseSeen = '', forcedDlg = null;   // releaseSeen：這次打開頁面後已經關掉過提示的版本
   let releaseBusy = false;
   async function checkRelease() {
@@ -1357,7 +1392,7 @@
     releaseBusy = true;   // 打開稿件和切回窗口可能同時各查一次：同一時間只跑一個，不會彈出兩個窗口
     try {
       let info;
-      try { info = JSON.parse(new TextDecoder('utf-8').decode(await fetchBytes(url, 8000))); }
+      try { info = await fetchJson(url, 8000); }
       catch (e) { console.warn('沒能查到工具的最新版本', e.raw || errText(e)); return; }
       if (!info || typeof info !== 'object') return;
       // 後台返回的內容不能輕信：只認字符串，別的類型一律當作沒有
@@ -1444,10 +1479,7 @@
     try { return (await sameAsRunning(handle)) ? { handle } : { why: 'changed' }; } catch (e) { return { why: 'changed' }; }
   }
   /** 把新版寫進文件。有許可、文件已存在時，瀏覽器是先寫臨時文件、關閉時才替換，寫到一半出錯原文件不變 */
-  async function writeTool(handle, bytes) {
-    const w = await handle.createWritable();
-    try { await w.write(bytes); await w.close(); } catch (e) { try { await w.abort(); } catch (_) { /* 已經關了 */ } throw e; }
-  }
+  const writeTool = (handle, bytes) => wd.writeSafely(handle, () => bytes);
   /**
    * 更新紀錄：不打包在工具裡，打開「更新紀錄」頁簽時向雲後台取。返回 { latest, newer, items: [{ version, date, notes: [..] }] }，新的在上；
    * latest 是已發佈的最新版本號，newer 表示它比現在用的新。
@@ -1456,7 +1488,7 @@
   async function changelog() {
     const url = releaseUrl('changelog');
     if (!url) return null;
-    const got = JSON.parse(new TextDecoder('utf-8').decode(await fetchBytes(url, 8000)));
+    const got = await fetchJson(url, 8000);
     // 後台返回的內容不能輕信：只留認得的樣子，數量和長度都設上限
     const rows = got && Array.isArray(got.items) ? got.items.slice(0, 300) : [];
     const latest = got && typeof got.latest === 'string' && verNum(got.latest) ? got.latest : '';
@@ -1685,7 +1717,7 @@
     let buf = await store.get('files', proj.id);
     let src = null, fetched = false;
     if (!buf) {
-      const named = S.disk.handle && S.disk.handle.name.endsWith('_譯文.csv') ? S.disk.handle.name.slice(0, -'_譯文.csv'.length) : '';
+      const named = S.disk.handle ? wd.draftName(S.disk.handle.name) : '';
       for (const name of [named, proj.name]) {
         const copy = !src && name ? await wd.readSource(name) : null;
         if (!copy) continue;
@@ -1906,7 +1938,7 @@
       // 還沒做完就導出：先問一句。只在有未翻譯的行或紅色的錯誤時才問
       // 校對、回看階段另外看有沒有還沒看過的行
       const st = BC.grid.stats(), todo = st.total - st.done;
-      const unseen = S.proj.stage === 'proof' || S.proj.stage === 'review' ? st.total - st.seen : 0;
+      const unseen = BC.dicts.countsSeen(S.proj.stage) ? st.total - st.seen : 0;
       if ((todo || unseen || st.by.errAll) && !confirm('這份稿件' + [todo ? '還有 ' + todo + ' 行沒有翻譯' : '', unseen ? '還有 ' + unseen + ' 行沒看過' : '', st.by.errAll ? '有 ' + st.by.errAll + ' 行帶紅色的錯誤' : ''].filter(Boolean).join('，') + '。\n仍然要導出嗎？' + (todo || unseen ? '（進度欄「跳到」裡的' : '') + [todo ? '「↓未翻譯」' : '', unseen ? '「↓未看」' : ''].join('') + (todo || unseen ? '可以跳到這些行）' : ''))) return;
       const done = BC.ui.busy('正在導出…');
       try { await exportXlsx(); } finally { done(); }

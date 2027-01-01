@@ -59,6 +59,39 @@ const server = require('node:http').createServer((req, res) => {
   res.end(fs.readFileSync(distFile));
 });
 let page_url = '';
+/** 術語表 xlsx 的行 → [{ ja, zh, alt[], note }]，只用來造測試數據。有表頭就按表頭，沒有就當作 A 原文、B 譯法 */
+function parseTermRows(rows) {
+  if (!rows.length) return [];
+  const NAMES = {
+    ja: ['日本語原文', 'ja', '原文', '日文', '日本語'],
+    zh: ['繁中翻譯', 'zh-hk', 'zh-tw', 'zh', '譯法', '譯文', '中文', '繁中'],
+    note: ['備註', '备注', 'note'],
+    alt: ['其他可接受的譯法', '其他譯法', 'alt'],
+  };
+  const find = (header, key) => {
+    const low = header.map((v) => String(v || '').trim().toLowerCase());
+    for (const name of NAMES[key]) { const i = low.indexOf(name.toLowerCase()); if (i >= 0) return i; }
+    return -1;
+  };
+  const head = rows[0].c;
+  let ja = find(head, 'ja'), zh = find(head, 'zh');
+  const hasHeader = ja >= 0;
+  const alt = hasHeader ? find(head, 'alt') : -1;
+  const note = hasHeader ? find(head, 'note') : -1;
+  if (ja < 0) ja = 0;
+  if (zh < 0) zh = ja + 1;
+  const out = [];
+  for (const row of hasHeader ? rows.slice(1) : rows) {
+    const j = (row.c[ja] || '').trim(), z = (row.c[zh] || '').trim();
+    if (!j || !z) continue;
+    out.push({
+      ja: j, zh: z,
+      alt: alt >= 0 && row.c[alt] ? row.c[alt].split(/[\/／、,，\n]/).map((s) => s.trim()).filter(Boolean) : [],
+      note: note >= 0 ? (row.c[note] || '').trim() : '',
+    });
+  }
+  return out;
+}
 const log = (...a) => console.log('·', ...a);
 
 (async () => {
@@ -69,7 +102,7 @@ const log = (...a) => console.log('·', ...a);
   page_url = 'http://127.0.0.1:' + server.address().port + '/';
   // 測試用的派發表格：稿件 + info 頁簽。術語和錯詞庫都指向「指定地址」
   const termRows = await xlsx.readSheet(await xlsx.open(fs.readFileSync(termFile)), 0);
-  const terms = dicts.parseTermRows(termRows);
+  const terms = parseTermRows(termRows);
   served['/tool/project/demo/k123'] = Buffer.from(JSON.stringify({ id: 'demo', name: '測試項目', tags: ['alpha', 'demo'], terms: { version: 't', word: terms } }));
   // 新的列順序：F 繁中翻譯、G 校對留檔、H 初翻留檔、I 備註
   const HEAD = ['file', '顏色', '標籤', '重複標記', '日本語原文', '繁中翻譯', '校對留檔', '初翻留檔', '備註'];
@@ -103,10 +136,10 @@ const log = (...a) => console.log('·', ...a);
   const red = real.filter((c) => c[1] === '紅色' && c[4]).slice(0, 200);
   // 初翻（顯示原文）：前兩行是填好的保留原文行、話者行（默認鎖定）；第 5、6 行的原文相同
   const ghostFile = await mk('ghost.xlsx', red.map((c, k) => [c[0], '紅色', k === 0 ? '【保留原文】' : k === 1 ? '話者' : c[2] || '', '', k === 5 ? red[4][4] : c[4], k < 2 ? '已有' + k : '', '', '', '']));
-  // 校對：F 是初翻結果；一半的行初翻留檔是空的
-  const proofFile = await mk('proof.xlsx', red.map((c, k) => [c[0], '紅色', c[2] || '', '', c[4], '初翻譯文' + k + '。', '', k % 2 ? '初翻譯文' + k + '。' : '', k === 3 ? '導入前的備註' : '']));
-  // 回看：H 初翻留檔、F=G 校對後的版本；每 4 行有一行校對改過
-  const reviewFile = await mk('review.xlsx', red.map((c, k) => { const v2 = k % 4 === 0 ? '校對改過的譯文' + k + '。' : '初翻譯文' + k + '。'; return [c[0], '紅色', c[2] || '', '', c[4], v2, v2, '初翻譯文' + k + '。', '']; }));
+  // 校對：F 是初翻結果；一半的行初翻留檔是空的；第 9 行導入前已經在 Excel 裡校對過（譯文和初翻留檔不同）
+  const proofFile = await mk('proof.xlsx', red.map((c, k) => [c[0], '紅色', c[2] || '', '', c[4], k === 9 ? '導入前校對改的9。' : '初翻譯文' + k + '。', '', k % 2 ? '初翻譯文' + k + '。' : '', k === 3 ? '導入前的備註' : '']));
+  // 回看：H 初翻留檔、F=G 校對後的版本；每 4 行有一行校對改過；第 9 行導入前已經在 Excel 裡回看過（譯文和校對留檔不同）
+  const reviewFile = await mk('review.xlsx', red.map((c, k) => { const v2 = k % 4 === 0 ? '校對改過的譯文' + k + '。' : '初翻譯文' + k + '。'; return [c[0], '紅色', c[2] || '', '', c[4], k === 9 ? '導入前回看改的9。' : v2, v2, '初翻譯文' + k + '。', '']; }));
   const browser = await chromium.launch({ executablePath: exe, headless: true });
   const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, acceptDownloads: true });
   const page = await ctx.newPage();
@@ -907,7 +940,15 @@ const log = (...a) => console.log('·', ...a);
   assert.equal(await page.locator('.col-pop').count(), 0, '按 Enter 後輸入框收起');
   assert.equal(await page.textContent('#hf-ja .hx-val'), WORD);
   await page.click('#hf-zh');
-  await page.fill('#in-fzh', '彷彿');
+  // 用輸入法打：拼音還沒選成字時不拿去篩（等過了停手的 0.2 秒也不篩），選定的那一刻才篩
+  {
+    const ime = await page.context().newCDPSession(page);
+    await ime.send('Input.imeSetComposition', { text: 'fangfu', selectionStart: 6, selectionEnd: 6 });
+    await page.waitForTimeout(500);
+    assert.deepEqual(await page.evaluate(() => [document.getElementById('in-fzh').value, BC.app.S.fzh || '']), ['fangfu', ''], '選字期間的拼音不能拿去篩選');
+    await ime.send('Input.insertText', { text: '彷彿' });
+    await ime.detach();
+  }
   await page.waitForFunction((n) => /譯文含「彷彿」/.test(document.getElementById('shown').textContent) && !document.getElementById('shown').textContent.includes('顯示 ' + n + ' 行'), jaHit[0]);
   const both = await page.evaluate((w) => { const R = BC.app.S.rows; return [R.filter((r) => r.el && !r.el.hidden).length, R.filter((r) => r.ja.includes(w) && r.zh.includes('彷彿')).length]; }, WORD);
   assert.ok(both[0] === both[1] && both[0] >= 1 && both[0] < jaHit[0], '原文加譯文兩列一起篩選不對：' + both);
@@ -1461,6 +1502,8 @@ const log = (...a) => console.log('·', ...a);
     assert.deepEqual([await S((n) => BC.workdir.readText(n), TF), await S(() => BC.workdir.readText('本地術語_demo_讀不出來.json'))], ['{"items": 壞掉了', null], '沒有改動時不能重寫壞文件');
     await S(() => BC.app.mineAdd('壞文件之後', '照常登記', null));
     await page.waitForSelector('.toast:has-text("本地術語文件讀不出來，已另存為「本地術語_demo_讀不出來.json」。")');
+    // 登記之後工具還會再寫一次術語文件（記下已經送到雲後台）；等它寫完再讀，不然正好讀到文件被換掉的那一刻會報找不到
+    await page.waitForFunction(() => BC.app.S.mine.some((t) => t.ja === '壞文件之後' && t.everSent));
     assert.deepEqual([(await fileTerms()).filter((t) => !t.del).map((t) => t.ja), await S(() => BC.workdir.readText('本地術語_demo_讀不出來.json'))], [['壞文件之後'], '{"items": 壞掉了']);
     // 更新的版本寫的文件：一律不碰，改動留在瀏覽器裡
     const NEWER = JSON.stringify({ format: 2, project: 'demo', items: [], extra: '以後的版本才有的內容' });
@@ -1869,7 +1912,11 @@ const log = (...a) => console.log('·', ...a);
   await importFile(proofFile, '校對', false);
   assert.equal((await layout()).sameLine && !(await layout()).junk && (await layout()).zhWidth > 300, true, '校對的版面不對');
   assert.equal(await S(() => BC.app.S.rows.filter((r) => r.lock).length), 0, '校對階段沒有鎖定');
-  assert.equal(await page.locator('#grid .changed').count(), 0, '沒改的格子不顯示兩遍');
+  // 導入前就和初翻留檔不同的行：一導入就算校對改過，上方顯示的是初翻留檔；其餘沒改的格子不顯示兩遍
+  assert.deepEqual(await S(() => BC.app.S.rows.filter((r) => BC.grid.status(r).proofChanged).map((r) => r.i)), [9], '導入前校對過的行要標出來，別的行不標');
+  await rowLoc(9).scrollIntoViewIfNeeded();
+  await page.waitForSelector('#grid .row >> nth=9 >> .c-zh.changed');
+  assert.ok((await rowLoc(9).locator('.old').textContent()).includes('初翻譯文9。'), '上方顯示的是初翻留檔');
   await rowLoc(2).locator('textarea').click();
   await page.keyboard.press('Control+a');
   await page.keyboard.insertText('初翻譯文2，校對改了這裡。');
@@ -1878,7 +1925,7 @@ const log = (...a) => console.log('·', ...a);
   assert.ok((await rowLoc(2).locator('.old').textContent()).includes('初翻譯文2。'));
   assert.ok((await rowLoc(2).locator('.bd .hl-proof').count()) > 0);
   await page.selectOption('#filter', 'proofChanged');
-  assert.ok((await page.textContent('#shown')).includes('顯示 1 行'), await page.textContent('#shown'));
+  assert.ok((await page.textContent('#shown')).includes('顯示 2 行'), await page.textContent('#shown'));
   await page.selectOption('#filter', 'all');
   await page.screenshot({ path: path.join(outDir, 'proof.png') });
   {
@@ -1905,7 +1952,8 @@ const log = (...a) => console.log('·', ...a);
     assert.equal(out.get(5)[6], out.get(5)[5]);
     assert.equal(out.get(5)[8], '導入前的備註');
     let bad = 0;
-    for (const [r, c] of out) if (r > 1 && (c[6] !== c[5] || c[7] !== src.get(r)[5])) bad++;
+    // 初翻留檔：原本有的不動（包括導入前就和譯文不同的那一行），原本空的用導入時的譯文補上
+    for (const [r, c] of out) if (r > 1 && (c[6] !== c[5] || c[7] !== (src.get(r)[7] || src.get(r)[5]))) bad++;
     log('校對導出：留檔不對的行數', bad);
     assert.equal(bad, 0);
   }
@@ -1947,6 +1995,10 @@ const log = (...a) => console.log('·', ...a);
   await page.waitForSelector('#grid .row >> nth=0 >> .c-proof.changed');
   log('回看：校對稿列', JSON.stringify(await rowLoc(0).locator('.c-proof').textContent()), '；沒改的行', JSON.stringify(await rowLoc(1).locator('.c-proof').textContent()));
   assert.equal(await rowLoc(1).locator('.c-proof.changed').count(), 0);
+  // 導入前就和校對留檔不同的行：一導入就算回看改過，「校對稿」列顯示的是校對留檔
+  assert.deepEqual(await S(() => BC.app.S.rows.filter((r) => BC.grid.status(r).reviewChanged).map((r) => r.i)), [9], '導入前回看過的行要標出來，別的行不標');
+  await rowLoc(9).scrollIntoViewIfNeeded();
+  assert.equal(await rowLoc(9).locator('.c-proof .ptext').textContent(), '初翻譯文9。');
   await page.selectOption('#filter', 'proofChanged');
   assert.ok((await page.textContent('#shown')).includes('顯示 50 行'), await page.textContent('#shown'));
   await page.selectOption('#filter', 'all');
@@ -1955,7 +2007,7 @@ const log = (...a) => console.log('·', ...a);
   await page.keyboard.insertText('回看補了一句。');
   await page.waitForSelector('#grid .row >> nth=1 >> .c-zh.changed .hl-review');
   await page.selectOption('#filter', 'reviewChanged');
-  assert.ok((await page.textContent('#shown')).includes('顯示 1 行'), await page.textContent('#shown'));
+  assert.ok((await page.textContent('#shown')).includes('顯示 2 行'), await page.textContent('#shown'));
   await page.selectOption('#filter', 'all');
   await page.screenshot({ path: path.join(outDir, 'review.png') });
   {
@@ -2017,11 +2069,11 @@ const log = (...a) => console.log('·', ...a);
     assert.equal(await R(() => BC.app.S.rows[6].zh), '#Scale[1.2]');
     // 相同原文的譯文是否一致：同樣不看控制碼和換行
     await typeIn(1, '你好啊\n各位');
-    assert.deepEqual(await R(() => [0, 1].map((i) => BC.grid.status(BC.app.S.rows[i]).dup)), [false, false], '只差控制碼和換行的兩句譯文算一致');
+    assert.deepEqual(await R(() => [0, 1].map((i) => BC.grid.status(BC.app.S.rows[i]).conflict)), [false, false], '只差控制碼和換行的兩句譯文算一致');
     await rowLoc(1).locator('textarea').click();
     await page.keyboard.press('Control+A');
     await page.keyboard.insertText('你們好');
-    assert.deepEqual(await R(() => [0, 1].map((i) => BC.grid.status(BC.app.S.rows[i]).dup)), [true, true]);
+    assert.deepEqual(await R(() => [0, 1].map((i) => BC.grid.status(BC.app.S.rows[i]).conflict)), [true, true]);
     // 只差引號的那一句（第 2 行）不在「相同原文」裡，而是把上面兩句列在相似句裡（相似句只列已經有譯文的行）
     assert.deepEqual(await R(() => BC.app.S.tm.query(BC.app.S.rows[2].ja, { min: 0.6, limit: 6, skip: (e) => e === BC.app.S.rows[2].tmEntry }).map((x) => [x.row, x.score]).sort()), [[0, 1], [1, 1]], '只差引號的句子應該出現在相似句裡');
     // 按原因篩選：下拉裡各項帶行數，沒有的不列出來
@@ -2121,7 +2173,7 @@ const log = (...a) => console.log('·', ...a);
     // 查錯詞庫時項目標籤 alpha 換成 fin_alpha：只標 fin_alpha 的「計畫」報錯，只標 alpha 的「軟件」不報
     assert.deepEqual(await U(() => [2, 3].map((i) => BC.app.S.rows[i].zm.filter((m) => m.type === 'err').map((m) => m.word))), [['計畫'], []]);
     // 抄作業行照常算進度；不同顏色之間相同原文的譯文不一致也要提示
-    assert.deepEqual(await U(() => [BC.grid.status(BC.app.S.rows[2]).skip, BC.grid.status(BC.app.S.rows[0]).dup, BC.grid.status(BC.app.S.rows[1]).dup]), [false, true, true]);
+    assert.deepEqual(await U(() => [BC.grid.status(BC.app.S.rows[2]).skip, BC.grid.status(BC.app.S.rows[0]).conflict, BC.grid.status(BC.app.S.rows[1]).conflict]), [false, true, true]);
     assert.equal(await page.$eval('#filter option[value=unifyChanged]', (e) => e.hidden), false);
     // 「統一改過」是和回看留檔比，不是和導入時比：剛導入、一個字都還沒動，第 4 行（index 3）就已經算改過，改動的字有底色
     assert.deepEqual(await U(() => [0, 1, 3].map((i) => BC.grid.status(BC.app.S.rows[i]).unifyChanged)), [false, false, true]);
@@ -2166,7 +2218,7 @@ const log = (...a) => console.log('·', ...a);
     await page.keyboard.press('Control+A');
     await page.keyboard.insertText('#Color[23]你好');
     await page.keyboard.press('Tab');
-    assert.deepEqual(await U(() => [BC.grid.status(BC.app.S.rows[0]).dup, BC.grid.status(BC.app.S.rows[1]).unifyChanged]), [false, true]);
+    assert.deepEqual(await U(() => [BC.grid.status(BC.app.S.rows[0]).conflict, BC.grid.status(BC.app.S.rows[1]).unifyChanged]), [false, true]);
     assert.equal(await rowLoc(1).locator('.c-zh.changed').count(), 1);
     await page.screenshot({ path: path.join(outDir, 'unify.png'), clip: { x: 0, y: 0, width: 1500, height: 420 } });
     // 導出：只寫改過的「繁中翻譯」，三個留檔列一格都不動
@@ -2288,7 +2340,7 @@ const log = (...a) => console.log('·', ...a);
     await rowLoc(2).locator('textarea').click();
     await hoverInsert(0, '#Name[1]');
     assert.equal(await S(() => BC.app.S.rows[0].zh), '甲乙丙丁#Name[1]', '插到別的行時插在末尾');
-    // 輸入法選字期間（拼音還沒變成字）：不把拼音當成譯文、右上角的字數不跳；格子裡仍看得到正在打的拼音。
+    // 輸入法選字期間（拼音還沒變成字）：不把拼音當成譯文、右上角的字數不跳；格子照選字前的樣子，不顯示拼音、光標藏起來。
     // 選定後才存下；取消則恢復原樣。用瀏覽器的調試接口模擬輸入法
     {
       const ime = await page.context().newCDPSession(page);
@@ -2300,10 +2352,13 @@ const log = (...a) => console.log('·', ...a);
         await ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
         assert.deepEqual([await S(() => BC.app.S.rows[0].zh), await panelCount()], before, '選字期間譯文和字數都不能變（打到 ' + text + '）');
       }
-      assert.ok((await rowLoc(0).locator('.bd').textContent()).includes('nihao'), '正在打的拼音要看得見');
+      const imeLook = () => rowLoc(0).evaluate((el) => [el.querySelector('.bd').textContent.replace('\u200b', ''), getComputedStyle(el.querySelector('textarea')).caretColor]);
+      assert.deepEqual(await imeLook(), [before[0], 'rgba(0, 0, 0, 0)'], '選字期間格子裡不顯示拼音，光標藏起來');
+      await page.screenshot({ path: path.join(outDir, 'ime_composing.png') });
       await ime.send('Input.insertText', { text: '你好' });
       await page.waitForFunction(() => BC.app.S.rows[0].zh === '甲乙丙丁#Name[1]你好');
       assert.notEqual(await panelCount(), before[1], '選定之後字數才更新');
+      assert.notEqual((await imeLook())[1], 'rgba(0, 0, 0, 0)', '選定之後光標回來');
       // 灰色原文的空格裡選字又取消：仍然是空格
       await rowLoc(1).locator('textarea').click();
       await page.keyboard.press('Control+End');

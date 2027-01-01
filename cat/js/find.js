@@ -140,7 +140,7 @@
     S.find = { scope: 'zh', q: '', cur: null };
     bar = $('findbar'); inFind = $('find-q'); inTo = $('find-to'); cnt = $('find-count'); note = $('find-note'); btnOne = $('find-one'); btnAll = $('find-all');
     for (const b of bar.querySelectorAll('[data-scope]')) b.addEventListener('click', () => { S.find.scope = b.dataset.scope; refresh(); inFind.focus(); });
-    inFind.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 200); });
+    BC.ui.onTyped(inFind, () => { clearTimeout(timer); timer = setTimeout(refresh, 200); });
     const keys = (ev) => {
       const { code, shiftKey } = ev;
       if (ev.isComposing) return;
