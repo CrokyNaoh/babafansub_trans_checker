@@ -2,10 +2,14 @@
 // 稿件屬於哪個項目寫在派發表格的 info 頁簽（項目、密鑰，必填）；標籤、術語、錯詞庫都以雲後台為準，都要項目和密鑰才取得到。
 (function (BC) {
   'use strict';
+  // 從鏈接打開（2.0 起）還是打開電腦上的工具文件。兩種用的是同一個文件
+  const linked = !!globalThis.location && /^https?:$/.test(globalThis.location.protocol);
   BC.config = Object.assign({
+    linked,
     // 雲後台的接口地址。錯詞庫和各項目的標籤、術語都從這裡獲取。
-    // 真實地址不寫在倉庫裡：打包時由 build.js 從本機的 config.local.json 填到這個佔位值上
-    apiBase: '__API_BASE__',
+    // 從鏈接打開：後台和頁面在同一個地址下（https 的頁面也連不了 http 的後台）。
+    // 打開工具文件：真實地址不寫在倉庫裡，打包時由 build.js 從本機的 config.local.json 填到這個佔位值上
+    apiBase: linked ? globalThis.location.origin + '/api' : '__API_BASE__',
     // 工具自己的版本號和打包日期：打包時由 build.js 從 version.json 填進來。只有發給組員的時候才加版本號。
     // 沒打包、直接打開 index.html 時這兩個還是佔位值，工具就不檢查新版本
     version: '__VERSION__',

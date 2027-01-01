@@ -865,7 +865,8 @@
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), wait || 20000);
     try {
-      const res = await fetch(url, { cache: 'no-store', signal: ctl.signal });
+      // no-cache：每次都問後台，但帶上手上那一份的指紋，後台說沒變就直接用手上的，不重新傳一遍
+      const res = await fetch(url, { cache: 'no-cache', signal: ctl.signal });
       // 404 = 後台不認這個項目或密鑰：在錯誤對象上打標記（denied），不靠訊息裡的字樣判斷
       if (res.status === 404) throw Object.assign(new Error(DENIED), { denied: true });
       if (!res.ok) throw Object.assign(new Error(OFFLINE), { offline: true, raw: '服務器返回 ' + res.status });
@@ -1384,7 +1385,7 @@
   const verLess = (a, b) => { const x = verNum(a), y = verNum(b); return !!x && !!y && (x[0] < y[0] || (x[0] === y[0] && x[1] < y[1])); };
   const toolVersion = () => (verNum(BC.config.version) ? BC.config.version : '');
   const releaseUrl = (tail) => { const who = remote(); return who ? projectUrl(who, tail) : ''; };
-  let releaseSeen = '', forcedDlg = null;   // releaseSeen：這次打開頁面後已經關掉過提示的版本
+  let releaseSeen = '', forcedDlg = null, forcedSave = null;   // releaseSeen：這次打開頁面後已經關掉過提示的版本；forcedSave：必須更新的窗口開著時，它的「保存並顯示結果」
   let releaseBusy = false;
   async function checkRelease() {
     const cur = toolVersion(), url = releaseUrl('release');
@@ -1514,21 +1515,21 @@
     if ((version && info.version !== version) || (toolVersion() && !verLess(toolVersion(), info.version))) throw give('下載到的是 ' + info.version + '，不是要更新的那一版，沒有保存');
     return { bytes, version: info.version };
   }
+  /** 重新載入會丟掉還沒存好的東西：先存，確實存好了才載入。沒存好就不載入，返回 false */
+  async function reloadSaved() {
+    try { await saveNow(); } catch (e) { console.error(e); }
+    // 進度文件已經允許寫入、卻還沒核對好（比如保存途中發現它被別的程序改過）：這時也不能載入，和強制更新窗口的判定一致
+    if (S.proj && (pendingSave() || backupFailed || S.disk.error || (S.disk.granted && !S.disk.ready))) return false;
+    location.reload();
+    return true;
+  }
   /** 寫好了：記下要更新到哪一版（重新載入後核對），然後提示重新載入 */
   function updatedDialog(handle, version) {
     try { sessionStorage.setItem(UPDATED_KEY, version); } catch (e) { /* 記不下來只是少一次核對 */ }
     const same = handle.name === ownName();
     const body = h('div', { class: 'form', id: 'tool-updated' }, h('div', null, same ? '點「重新加載」就是新版。' : '新版已寫進「' + handle.name + '」，請關掉這個頁面，改用它。'));
-    const reload = async (close) => {
-      // 重新載入會丟掉還沒存好的東西：先存，確實存好了才載入
-      try { await saveNow(); } catch (e) { console.error(e); }
-      // 進度文件已經允許寫入、卻還沒核對好（比如保存途中發現它被別的程序改過）：這時也不能載入，和強制更新窗口的判定一致
-      if (S.proj && (pendingSave() || backupFailed || S.disk.error || (S.disk.granted && !S.disk.ready))) {
-        body.append(h('div', { class: 'forced-warn', id: 'tool-unsaved' }, '還有修改沒保存，先不要重新加載。請點右上角的 ×（不要關瀏覽器），等上方顯示「已保存」後按 F5。'));
-        return;
-      }
-      close();
-      location.reload();
+    const reload = async () => {
+      if (!(await reloadSaved())) body.append(h('div', { class: 'forced-warn', id: 'tool-unsaved' }, '還有修改沒保存，先不要重新加載。請點右上角的 ×（不要關瀏覽器），等上方顯示「已保存」後按 F5。'));
     };
     BC.ui.dialog('已更新到 ' + version, body, same ? [{ text: '重新加載', primary: true, onclick: reload }] : [{ text: '知道了', primary: true, onclick: (close) => close() }]);
   }
@@ -1547,10 +1548,27 @@
     [{ text: '知道了', primary: true, onclick: (close) => close() }]);
   }
   let updating = false;
-  /** 「更新」按鈕：能原地更新就原地更新，否則交給瀏覽器下載成一個新文件 */
+  /** 「更新」按鈕。從鏈接打開：重新載入就是新版。打開工具文件：能原地更新就原地更新，否則交給瀏覽器下載成一個新文件 */
   async function downloadRelease(version) {
     if (updating) return;   // 下載要幾秒：連點只算一次
     updating = true;
+    if (BC.config.linked) {
+      // 從存好到新頁面出來可能隔幾秒（頁面要向服務器取）：這段時間擋住界面，不然接著打的字存不下
+      lockUi(true);
+      let leaving = false;
+      try {
+        // 先確認取得到頁面：斷網或服務器出問題時重新載入，手上還能用的工具會變成瀏覽器的錯誤頁
+        let reachable = false;
+        try { reachable = (await fetch(location.href, { cache: 'no-cache', signal: AbortSignal.timeout(8000) })).ok; } catch (e) { console.warn('更新前取不到頁面', errText(e)); }
+        if (!reachable) { toast('現在連不上服務器，沒有更新。工具可以照常使用，請稍後再試。', 'error', true); return; }
+        leaving = await reloadSaved();
+        if (leaving) return;
+        // 沒存好。必須更新的窗口開著：讓它重新核對、保存並照實顯示（還是存不好會給「重試保存」），存好了就接著載入；否則提示一句
+        if (forcedSave) { await forcedSave(); leaving = await reloadSaved(); }
+        else toast('還有修改沒保存，沒有更新。等上方顯示「已保存」後再點一次。', 'error', true);
+      } finally { if (!leaving) { lockUi(false); updating = false; } }
+      return;
+    }
     const btns = [...document.querySelectorAll('#btn-release-get, #btn-forced-get, #btn-log-get')], texts = btns.map((x) => x.textContent);
     const busy = (on) => btns.forEach((x, k) => { if (x.isConnected) { x.disabled = on; x.textContent = on ? '下載中…' : texts[k]; } });
     try {
@@ -1648,6 +1666,7 @@
       paint(!pendingSave() && !backupFailed && !S.disk.error && S.disk.ready ? 'ok' : 'bad');
     };
     retry.addEventListener('click', guard(save));
+    forcedSave = save;
     // 先讓正在編輯的格子失去焦點，它的內容才會收進稿件；再擋住界面、保存
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     document.body.append(forcedDlg);

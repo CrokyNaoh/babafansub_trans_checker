@@ -7,7 +7,10 @@ gunicorn 配置（由 systemd 服务加载）
 """
 
 import os
+import re
 import sys
+
+from gunicorn import glogging
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
@@ -25,6 +28,21 @@ threads = 8
 timeout = 45 + app_config.CHECK_TIMEOUT_SEC + 30
 graceful_timeout = 30
 
+
+class KeylessLogger(glogging.Logger):
+    """访问日志里不留项目密钥：/api/tool/project/<项目>/<密钥>/… 里的密钥记成一个横线"""
+
+    _KEY = re.compile(r'(/api/tool/project/[^/\s?]+/)[^/\s?]+')
+
+    def atoms(self, resp, req, environ, request_time):
+        atoms = super().atoms(resp, req, environ, request_time)
+        for name in ('r', 'U'):
+            if isinstance(atoms.get(name), str):
+                atoms[name] = self._KEY.sub(r'\1-', atoms[name])
+        return atoms
+
+
+logger_class = KeylessLogger
 accesslog = '-'
 errorlog = '-'
 loglevel = 'info'

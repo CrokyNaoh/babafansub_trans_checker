@@ -7,6 +7,8 @@ deploy.env*
 !deploy.env.template
 nginx.conf*
 !nginx.conf.template
+nginx.link.conf*
+!nginx.link.conf.template
 
 # 环境变量文件、密钥、证书：任何位置都不入库
 .env

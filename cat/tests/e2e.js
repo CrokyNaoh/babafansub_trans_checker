@@ -55,6 +55,7 @@ const server = require('node:http').createServer((req, res) => {
   const hit = served[req.url.split('?')[0]];
   if (hit) { res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(hit); return; }
   if (isApi) { res.statusCode = 404; res.setHeader('Content-Type', 'application/json'); res.end('{"error":"not found"}'); return; }
+  if (served.noPage) { res.statusCode = 502; res.end('bad gateway'); return; }   // 模擬鏈接版的服務器出了問題：頁面本身取不到
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.end(fs.readFileSync(distFile));
 });
@@ -154,6 +155,10 @@ const log = (...a) => console.log('·', ...a);
   assert.equal(await page.isVisible('#btn-import2'), false, '還沒選存檔文件夾時不能導入');
   log('file:// 頁面讀取指定地址', await page.evaluate(async (u) => { const r = await fetch(u + 'tool/project/demo/k123/errdict'); return r.ok && Object.keys((await r.json()).err).length; }, page_url), '條錯詞');
   log('file:// 打開', await page.evaluate(() => ({ secure: window.isSecureContext, savePicker: !!window.showSaveFilePicker, diskSupported: BC.disk.supported, locks: !!navigator.locks })));
+  // 打開工具文件：連打包時填的後台地址。從鏈接打開：連頁面自己所在的地址（這時還沒有注入測試配置，看到的就是默認值）
+  assert.deepEqual(await page.evaluate(() => [BC.config.linked, /^https?:\/\//.test(BC.config.apiBase)]), [false, true]);
+  await page.goto(page_url);
+  assert.deepEqual(await page.evaluate(() => [BC.config.linked, BC.config.apiBase === location.origin + '/api']), [true, true], '從鏈接打開時後台地址不對');
   assert.deepEqual(errors, []);
 
   // 內核太舊的瀏覽器（能選文件夾，但沒有解壓 Excel 要用的格式）：打開時就說不能用，不讓人走到導入才出錯
@@ -183,7 +188,8 @@ const log = (...a) => console.log('·', ...a);
   await page.addInitScript((base) => {
     let extra = {};
     try { extra = JSON.parse(localStorage.getItem('test-config') || '{}'); } catch (e) { extra = {}; }
-    window.BABACAT_CONFIG = Object.assign({ apiBase: base, diskMs: 1200, saveDelayMs: 300 }, extra);
+    // linked: false：測試頁是本機網址（OPFS 要求），但絕大部分流程測的是「打開工具文件」的用法；鏈接版的差別另有專門的段落
+    window.BABACAT_CONFIG = Object.assign({ apiBase: base, linked: false, diskMs: 1200, saveDelayMs: 300 }, extra);
   }, page_url);
   await page.addInitScript(() => {
     const root = () => navigator.storage.getDirectory();
@@ -3135,6 +3141,29 @@ const log = (...a) => console.log('·', ...a);
     await page.reload();
     await waitSaved(/已保存/);
     await page.waitForSelector('#release-bar:not([hidden])', { timeout: 30000 });
+    // 從鏈接打開時點「更新」：不選文件、不下載，把手上的修改存好後直接重新載入（服務器上的已經是新版）
+    {
+      // 服務器出了問題、頁面取不到：不重新載入（不然手上能用的工具會變成錯誤頁），提示一句，界面照常能用
+      await page.evaluate(() => { BC.config.linked = true; });
+      served.noPage = true;
+      await page.evaluate(() => { window.__stay = true; });
+      await page.click('#btn-release-get');
+      await page.waitForSelector('.toast.error.sticky:has-text("現在連不上服務器，沒有更新。")');
+      assert.deepEqual(await page.evaluate(() => [window.__stay, document.body.classList.contains('loading')]), [true, false], '取不到頁面時不能重新載入，界面也不能一直鎖著');
+      served.noPage = false;
+      // 取得到：把手上的修改寫進進度文件，然後才重新載入
+      // 按文件名直接讀存檔文件夾裡的進度文件（重新載入後稿件還沒打開，不能靠 S.disk.handle）
+      const fileText = (name) => page.evaluate(async (n) => { const root = await navigator.storage.getDirectory(), sub = localStorage.getItem('test-dir'); const dir = sub ? await root.getDirectoryHandle(sub) : root; return (await (await dir.getFileHandle(n)).getFile()).text(); }, name);
+      const fileName = await page.evaluate(() => { BC.grid.setZh(BC.app.S.rows.find((r) => !r.lock), '鏈接版更新前改的'); return BC.app.S.disk.handle.name; });
+      assert.ok(!(await fileText(fileName)).includes('鏈接版更新前改的'), '點更新之前文件裡還沒有');
+      await Promise.all([page.waitForEvent('load'), page.click('#btn-release-get')]);
+      // 新頁面剛出來、還沒來得及做任何保存：字已經在進度文件裡，說明是重新載入之前寫的
+      assert.ok((await fileText(fileName)).includes('鏈接版更新前改的'), '重新載入前要先把修改寫進進度文件');
+      assert.equal(await page.evaluate(() => window.__stay), undefined, '要真的重新載入了');
+      await waitSaved(/已保存/);
+      assert.equal(await page.$$eval('#tool-pick, #tool-updated', (e) => e.length), 0, '鏈接版不該出現選文件的窗口');
+      await page.waitForSelector('#release-bar:not([hidden])', { timeout: 30000 });
+    }
     publish({ latest: next, date: '2027-01-02', notes: '', min: next });
     await page.evaluate(async () => {
       const S = BC.app.S, handle = S.disk.handle;

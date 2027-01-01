@@ -172,6 +172,42 @@ sudo deploy/admin_password.sh --delete 用户名 # 删除账号
 
 改动立即生效，不用重载 nginx。首次部署时先建好账号，再重载 nginx，否则管理页无法登录。
 
+#### 译稿台链接版（可选）
+
+让组员用 `https://域名:端口/` 直接打开译稿台，不用下载工具文件。它是 nginx 上另一个站点，和 80 端口的检查页、管理页互不影响；这个地址下只有工具页面（管理页上「发布」的那一份）和工具用的接口 `/api/tool/`，其余一律 404。
+
+必须是 HTTPS：用 `http://域名` 打开的页面，浏览器不让它读写本机文件夹，存档文件夹用不了。
+
+1. **域名和端口**：域名解析（A 记录）指到服务器；云厂商的安全组放行所选端口。大陆机房没备案的域名避开 80、443、8080、8443。
+2. **证书**（用 DNS 验证，不经过 80 端口）：
+
+   ```bash
+   sudo apt install certbot
+   sudo certbot certonly --manual --preferred-challenges dns -d 域名
+   ```
+
+   按提示在域名服务商那里加一条 TXT 记录再继续。这样申请的证书 90 天到期、不会自动续期，到期前重做这一步并 `sudo systemctl reload nginx`。
+3. **账号**（全组共用一个；和管理页的账号是两个文件，`--link` 要写在最前面）：
+
+   ```bash
+   sudo deploy/admin_password.sh --link 用户名
+   ```
+
+   这个地址在公网上只靠这一组账号挡着：密码要长、要随机，不要和管理页的密码相同。
+4. **生成并启用配置**：在 `deploy.env` 里填 `LINK_SERVER_NAME`（域名）和 `LINK_PORT`（端口），然后
+
+   ```bash
+   ./render_nginx.sh
+   sudo cp nginx.link.conf /etc/nginx/sites-available/babacat-link
+   sudo ln -sf /etc/nginx/sites-available/babacat-link /etc/nginx/sites-enabled/
+   sudo nginx -t
+   ```
+
+   `nginx -t` 通过了再 `sudo systemctl reload nginx`。**报错就先把刚建的链接删掉**（`sudo rm /etc/nginx/sites-enabled/babacat-link`，再 `sudo nginx -t` 确认恢复正常）：坏配置留在那里，下次 nginx 重载或机器重启时，连 80 端口的检查页、管理页也会一起起不来。常见原因是证书目录不对（certbot 有时会建成 `域名-0001`，这时在 `deploy.env` 里填 `LINK_CERT_DIR`）。
+5. **验证**：先确认管理页上已经发布过工具（没发布过时这个地址是 404），再用浏览器打开 `https://域名:端口/`，弹出登录框、填对后看到译稿台首页就是通了。填对了却是 404 或 403，多半是 nginx 读不到文件，检查：`sudo -u www-data test -r 项目目录/data/tool_release/published.html && echo ok`。
+
+工具页面带 `Cache-Control: no-cache`：浏览器每次先问服务器，没变就不重新下载；管理页点了「发布」，组员刷新就是新版。链接版要 2.0 及以上的工具才完整可用（更早的版本从链接打开时连不上接口）。
+
 ### 4. 访问应用
 
 将 `<PUBLIC_ORIGIN>` 换为 `deploy.env` 中的 `PUBLIC_ORIGIN`（无尾斜杠），例如 `http://你的服务器`：

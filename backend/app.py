@@ -258,7 +258,7 @@ def project_list_payload():
 
 
 def shared_dict_response(payload, status=200):
-    """詞庫的只讀響應：允許本機工具（file:// 頁面）跨域讀取，不緩存，保持詞條原有的順序"""
+    """詞庫的只讀響應：允許本機工具（file:// 頁面）跨域讀取，每次都要來問（no-cache），保持詞條原有的順序"""
     resp = app.response_class(
         json.dumps(payload, ensure_ascii=False, sort_keys=False),
         status=status,
@@ -266,7 +266,11 @@ def shared_dict_response(payload, status=200):
     )
     resp.headers['Access-Control-Allow-Origin'] = '*'
     resp.headers['Cache-Control'] = 'no-cache'
-    return resp
+    if status != 200:
+        return resp
+    # 沒變就不重發：帶上內容指紋，工具下次拿著指紋來問，內容沒變只回 304，不再傳一遍（服務器帶寬小，詞庫又不常變）
+    resp.add_etag()
+    return resp.make_conditional(request)
 
 
 @app.route('/api/tool/project/<project_id>/<key>/errdict', methods=['GET'])

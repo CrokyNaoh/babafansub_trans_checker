@@ -67,6 +67,34 @@ def test_err_dict_is_cross_origin_and_keeps_order(client):
     assert '仿佛' in resp.get_data(as_text=True)
 
 
+def test_unchanged_dict_is_not_sent_again(client):
+    """沒變就不重發：帶著上次的指紋來問，只回 304、沒有內容；指紋對不上、或者是報錯，照常整份返回"""
+    for url in (f"/api/tool/project/a/{key('a')}/errdict", f"/api/tool/project/a/{key('a')}", f"/api/tool/project/a/{key('a')}/release"):
+        first = client.get(url)
+        tag = first.headers['ETag']
+        again = client.get(url, headers={'If-None-Match': tag})
+        assert again.status_code == 304 and again.get_data() == b'', url
+        # file:// 打開的工具是跨域來取的：304 也要帶這一項，不然瀏覽器會把它當成失敗
+        assert again.headers['Access-Control-Allow-Origin'] == '*'
+        stale = client.get(url, headers={'If-None-Match': '"old"'})
+        assert stale.status_code == 200 and stale.get_data() == first.get_data(), url
+    wrong = client.get('/api/tool/project/a/nope/errdict')
+    assert wrong.status_code == 404 and 'ETag' not in wrong.headers
+
+
+def test_changed_dict_is_sent_in_full_even_with_the_old_tag(client, monkeypatch):
+    """內容變了：拿著上一份的真指紋來問，要整份拿到新的。指紋要是不跟著內容變，工具會一直用舊詞庫"""
+    url = f"/api/tool/project/a/{key('a')}/errdict"
+    first = client.get(url)
+    tag = first.headers['ETag']
+    # 鏈接版經 nginx 壓縮後，瀏覽器手上的是弱指紋 W/"…"，也要認
+    assert client.get(url, headers={'If-None-Match': 'W/' + tag}).status_code == 304
+    monkeypatch.setattr(app_module, 'ERR_DICT_FULL', {'err': {'新加的': '詞'}})
+    after = client.get(url, headers={'If-None-Match': tag})
+    assert after.status_code == 200 and after.get_json() == {'err': {'新加的': '詞'}}
+    assert after.headers['ETag'] != tag
+
+
 def test_project_needs_the_right_key(client):
     ok = client.get(f"/api/tool/project/a/{key('a')}")
     assert ok.status_code == 200

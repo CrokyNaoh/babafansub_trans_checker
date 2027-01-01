@@ -627,7 +627,7 @@
       say('正在取更新紀錄…');
       let got;
       try { got = await BC.app.changelog(); }
-      catch (e) { console.warn('沒能取到更新紀錄', (e && e.raw) || e); asked = false; say(e && e.denied ? '項目非法，請聯絡負責人。' : '暫時取不到更新紀錄，請稍後再試。'); return; }
+      catch (e) { console.warn('沒能取到更新紀錄', (e && e.raw) || e); asked = false; say(e && e.denied ? BC.app.DENIED : '暫時取不到更新紀錄，請稍後再試。'); return; }
       if (got === null) { asked = false; say('打開帶項目和密鑰的稿件之後才能看更新紀錄。'); return; }
       const cur = BC.app.toolVersion();
       // 已發佈的最新版比現在用的新：在它那一條上給「立即更新」。更新紀錄裡還沒寫到它時，補一條只有版本號的
