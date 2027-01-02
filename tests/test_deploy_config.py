@@ -47,6 +47,17 @@ def test_bad_path_falls_back_to_the_default(deploy_env, path):
     assert config.CHECK_PATH == 'transtool-py'
 
 
+def test_tool_url_exists_only_with_a_link_site(deploy_env):
+    deploy_env({})
+    assert config.get_tool_url() == ''
+    deploy_env({'LINK_SERVER_NAME': 'cat.example.com'})
+    assert config.get_tool_url() == ''
+    deploy_env({'LINK_SERVER_NAME': 'cat.example.com', 'LINK_PORT': '9443'})
+    assert config.get_tool_url() == 'https://cat.example.com:9443/loaf/'
+    deploy_env({'LINK_SERVER_NAME': 'cat.example.com', 'LINK_PORT': '9443', 'LOAF_PATH': 'desk'})
+    assert config.get_tool_url() == 'https://cat.example.com:9443/desk/'
+
+
 # ---------- deploy/env.sh：各个脚本共用的那一份默认值和检查 ----------
 ENV_SH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'deploy', 'env.sh')
 

@@ -76,6 +76,13 @@ def get_public_app_base_url() -> str:
     return ""
 
 
+def get_tool_url() -> str:
+    """域名站点上译稿台的地址，管理页上的跳转链接用；deploy.env 里没配域名站点就是空"""
+    name, port = (_deploy_data.get(k, "").strip() for k in ("LINK_SERVER_NAME", "LINK_PORT"))
+    path = _deploy_data.get("LOAF_PATH", "").strip() or "loaf"
+    return f"https://{name}:{port}/{path}/" if name and port else ""
+
+
 # ==================== 文件上传配置 ====================
 
 # 文件大小限制（单位：MB）

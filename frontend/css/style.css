@@ -106,6 +106,16 @@ body {
     text-overflow: ellipsis;
 }
 
+/* 管理頁頂欄右邊：去譯稿台的鏈接 */
+.banner-link {
+    margin-left: auto;
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.85);
+    text-decoration: none;
+    white-space: nowrap;
+}
+.banner-link:hover { color: #ffffff; text-decoration: underline; }
+
 /* ===== 主内容区 ===== */
 
 .main-content {

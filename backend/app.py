@@ -254,6 +254,8 @@ def project_list_payload():
         'errDictVersion': ERR_DICT_FULL.get('version', ''),
         # 本機翻譯工具的版本：待發佈的、已發佈的、最低可用版本（管理頁上確認發佈）
         'toolRelease': tool_release.admin_info(DATA_FOLDER),
+        # 域名站點上譯稿台的地址：管理頁頂欄的跳轉鏈接，沒配域名站點時沒有
+        'toolUrl': config.get_tool_url() or None,
     }
 
 

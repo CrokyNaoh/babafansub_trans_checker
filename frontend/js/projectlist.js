@@ -97,6 +97,8 @@ async function loadProjects() {
 function applyListData(data) {
     listData = { projects: data.projects, hiddenProjects: data.hiddenProjects || {} };
     if (typeof renderToolRelease === 'function') renderToolRelease(data.toolRelease);
+    const toolLink = document.getElementById('toolLink');
+    if (toolLink && data.toolUrl) { toolLink.href = data.toolUrl; toolLink.hidden = false; }
     refreshView();
 }
 
