@@ -98,6 +98,7 @@ chmod +x render_nginx.sh
 - `PUBLIC_ORIGIN`：对外访问根地址（无尾斜杠），如 `http://你的服务器` 或 `https://子域名.域名`，供项目列表「打开项目」与脚本提示使用。
 - `FRONTEND_ROOT`：本机 `frontend` 目录的**绝对路径**。
 - 生成本地 `nginx.conf` 后，再按下面「配置 Nginx」复制到 `sites-available`。
+- 可选的 `CHECK_PATH`：检查页、管理页在网址里的那一段路径，默认 `transtool-py`（即 `http://地址/transtool-py/index.html`）。页面里不写这一段，改它只需要重新生成 nginx 配置。
 
 若暂不配置 `deploy.env`，后端仍可启动；项目列表会退化为使用**当前页所在 origin** 拼链接。
 
@@ -112,7 +113,7 @@ pip3 install -r backend/requirements.txt
 
 ### 2. 启动后端服务
 
-后端以 systemd **用户服务** `transtool-py` 运行（gunicorn，1 个 worker），挂掉会自动重启，并限制内存上限。
+后端以 systemd **用户服务**运行（名字取 `deploy.env` 里的 `SERVICE_NAME`，默认 `transtool-py`）（gunicorn，1 个 worker），挂掉会自动重启，并限制内存上限。
 每次检查在独立子进程中执行、同一时间只处理一个文件，处理完内存全部归还系统。
 
 首次部署需要管理员执行一次（否则退出登录或重启后服务不会自动运行）：
@@ -126,7 +127,7 @@ sudo loginctl enable-linger <你的 Linux 用户>
 
 ```bash
 MEMORY_HIGH=900M MEMORY_MAX=1100M deploy/install_service.sh
-systemctl --user restart transtool-py
+systemctl --user restart transtool-py   # 改过 SERVICE_NAME 的，这里写你的服务名
 ```
 
 ```bash
@@ -148,7 +149,7 @@ systemctl --user restart transtool-py
 先完成上一节中的 `./render_nginx.sh`，生成本地 `nginx.conf`（该文件不提交到 Git）。
 
 ```bash
-# 复制配置文件
+# 复制配置文件（改过 SERVICE_NAME 的，下面两行的 transtool-py 换成你的服务名；./render_nginx.sh 也会打印出这条命令）
 sudo cp nginx.conf /etc/nginx/sites-available/transtool-py
 sudo ln -sf /etc/nginx/sites-available/transtool-py /etc/nginx/sites-enabled/
 
@@ -161,7 +162,7 @@ sudo systemctl reload nginx
 
 #### 管理页密码
 
-管理页 `croky.html` 和管理接口（项目列表、重新加载配置）需要账号密码，检查页不需要。账号保存在 `/etc/nginx/transtool-py.htpasswd`（只存密码的 SHA-512 哈希，不存原文；只有 root 能改、nginx 能读），用脚本管理：
+管理页 `croky.html` 和管理接口（项目列表、重新加载配置）需要账号密码，检查页不需要。账号保存在 `/etc/nginx/<SERVICE_NAME>.htpasswd`（默认即 `/etc/nginx/transtool-py.htpasswd`，同一台机器上的两份各用各的；只存密码的 SHA-512 哈希，不存原文；只有 root 能改、nginx 能读），用脚本管理：
 
 ```bash
 sudo deploy/admin_password.sh                 # 设置 / 重设 admin 的密码（忘记密码时用这个）
@@ -172,29 +173,34 @@ sudo deploy/admin_password.sh --delete 用户名 # 删除账号
 
 改动立即生效，不用重载 nginx。首次部署时先建好账号，再重载 nginx，否则管理页无法登录。
 
-#### 译稿台链接版（可选）
+#### 域名站点（可选）
 
-让组员用 `https://域名:端口/` 直接打开译稿台，不用下载工具文件。它是 nginx 上另一个站点，和 80 端口的检查页、管理页互不影响；这个地址下只有工具页面（管理页上「发布」的那一份）和工具用的接口 `/api/tool/`，其余一律 404。
+用一个域名、HTTPS、单独的端口，把译稿台、检查页、管理页放在一起：
 
-必须是 HTTPS：用 `http://域名` 打开的页面，浏览器不让它读写本机文件夹，存档文件夹用不了。
+| 地址 | 内容 | 谁能进 |
+|---|---|---|
+| `https://域名:端口/loaf/` | 译稿台（管理页上「发布」的那一份），组员不用下载工具文件 | 共用账号、管理员账号 |
+| `https://域名:端口/<CHECK_PATH>/index.html?project=…` | 检查页 | 共用账号、管理员账号 |
+| `https://域名:端口/<CHECK_PATH>/croky.html` | 管理页 | 只有管理员账号 |
+
+其余路径一律 404。它是 nginx 上另一个站点，和 80 端口的站点互不影响。两段路径在 `deploy.env` 里用 `LOAF_PATH`、`CHECK_PATH` 改。
+
+必须是 HTTPS：用 `http://域名` 打开的译稿台，浏览器不让它读写本机文件夹，存档文件夹用不了。
 
 1. **域名和端口**：域名解析（A 记录）指到服务器；云厂商的安全组放行所选端口。大陆机房没备案的域名避开 80、443、8080、8443。
-2. **证书**（用 DNS 验证，不经过 80 端口）：
+2. **证书**：放在一个目录里，文件名是 `fullchain.pem` 和 `privkey.pem`，目录填到 `deploy.env` 的 `LINK_CERT_DIR`（留空是 certbot 的默认位置）。没备案的域名只能用 DNS 验证申请。用 acme.sh 配合域名服务商的接口可以自动续期；用 `certbot certonly --manual --preferred-challenges dns -d 域名` 手动申请的证书 90 天到期，要自己重做。
+3. **账号**：
 
    ```bash
-   sudo apt install certbot
-   sudo certbot certonly --manual --preferred-challenges dns -d 域名
+   sudo deploy/admin_password.sh --link 用户名   # 组员共用的账号（--link 要写在最前面）
+   sudo deploy/admin_password.sh 管理员名        # 管理员账号
+   sudo deploy/admin_password.sh --link 管理员名 # 管理员在共用的那个文件里也建一份，用户名、密码和上一条相同
    ```
 
-   按提示在域名服务商那里加一条 TXT 记录再继续。这样申请的证书 90 天到期、不会自动续期，到期前重做这一步并 `sudo systemctl reload nginx`。
-3. **账号**（全组共用一个；和管理页的账号是两个文件，`--link` 要写在最前面）：
+   管理员的账号要在两个文件里各有一份：管理页本身只认管理员账号，但它用到的样式、脚本、图片和全站一样认共用的那个文件。只建了上一条的话，管理页能打开但没有样式。两边同名同密码，浏览器登录一次哪里都能进。
 
-   ```bash
-   sudo deploy/admin_password.sh --link 用户名
-   ```
-
-   这个地址在公网上只靠这一组账号挡着：密码要长、要随机，不要和管理页的密码相同。
-4. **生成并启用配置**：在 `deploy.env` 里填 `LINK_SERVER_NAME`（域名）和 `LINK_PORT`（端口），然后
+   这个地址在公网上只靠账号挡着：密码要长、要随机，共用账号和管理员账号不要用同一个密码。
+4. **生成并启用配置**：在 `deploy.env` 里填 `LINK_SERVER_NAME`（域名）和 `LINK_PORT`（端口），`PUBLIC_ORIGIN` 填 `https://域名:端口`，然后
 
    ```bash
    ./render_nginx.sh
@@ -203,10 +209,21 @@ sudo deploy/admin_password.sh --delete 用户名 # 删除账号
    sudo nginx -t
    ```
 
-   `nginx -t` 通过了再 `sudo systemctl reload nginx`。**报错就先把刚建的链接删掉**（`sudo rm /etc/nginx/sites-enabled/babacat-link`，再 `sudo nginx -t` 确认恢复正常）：坏配置留在那里，下次 nginx 重载或机器重启时，连 80 端口的检查页、管理页也会一起起不来。常见原因是证书目录不对（certbot 有时会建成 `域名-0001`，这时在 `deploy.env` 里填 `LINK_CERT_DIR`）。
-5. **验证**：先确认管理页上已经发布过工具（没发布过时这个地址是 404），再用浏览器打开 `https://域名:端口/`，弹出登录框、填对后看到译稿台首页就是通了。填对了却是 404 或 403，多半是 nginx 读不到文件，检查：`sudo -u www-data test -r 项目目录/data/tool_release/published.html && echo ok`。
+   `nginx -t` 通过了再 `sudo systemctl reload nginx`。**报错就先把刚建的链接删掉**（`sudo rm /etc/nginx/sites-enabled/babacat-link`，再 `sudo nginx -t` 确认恢复正常）：坏配置留在那里，下次 nginx 重载或机器重启时，连 80 端口的站点也会一起起不来。常见原因是证书目录不对。
+5. **验证**：先确认管理页上已经发布过工具（没发布过时 `/loaf/` 是 404），再用浏览器打开 `https://域名:端口/loaf/`，弹出登录框、填对后看到译稿台首页就是通了。填对了却是 404 或 403，多半是 nginx 读不到文件，检查：`sudo -u www-data test -r 项目目录/data/tool_release/published.html && echo ok`。
 
-工具页面带 `Cache-Control: no-cache`：浏览器每次先问服务器，没变就不重新下载；管理页点了「发布」，组员刷新就是新版。链接版要 2.0 及以上的工具才完整可用（更早的版本从链接打开时连不上接口）。
+译稿台页面带 `Cache-Control: no-cache`：浏览器每次先问服务器，没变就不重新下载；管理页点了「发布」，组员刷新就是新版。从链接打开要 2.0 及以上的工具才完整可用（更早的版本连不上接口）。
+
+#### 同一台机器上跑两份
+
+比如旧的一份留着不动，新的一份另起在域名站点下。两份各放一个目录，各有自己的 `deploy.env` 和 `data/`，互不相干。新的那一份在 `deploy.env` 里把下面两项填成和旧的不同的值，否则会互相顶掉：
+
+| 配置项 | 含义 | 默认 |
+|---|---|---|
+| `SERVICE_NAME` | systemd 用户服务的名字 | `transtool-py` |
+| `BACKEND_PORT` | 后端在本机监听的端口（只给 nginx 转发用，不对外） | `5000` |
+
+只用域名站点的那一份，不要把它生成的 `nginx.conf`（80 端口站点）启用。域名站点在一台机器上只能启用一个（配置里的限速区、日志格式的名字是固定的）。
 
 ### 4. 访问应用
 

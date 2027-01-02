@@ -65,6 +65,12 @@ select, input[type=text] { border: 1px solid var(--btn-line); border-radius: var
 /* logo：深藍方角、右上粉色折角（和網頁後台的粉色圓形區分）。圖形在 index.html 的 #i-logo，圖標文件由 tools/make_icon.js 生成 */
 .logo { width: 28px; height: 28px; flex: none; }
 .logo.big { width: 64px; height: 64px; }
+/* 字標 loaf（連同「譯稿台」三個字）：線條跟著外觀換色（暗色外觀用淺色），耳朵和鼻子固定粉色 */
+.wordmark { height: 26px; aspect-ratio: 3.27; flex: none; color: #2c4a7c; }
+.wordmark.big { height: 64px; }
+body[data-theme="c"] .wordmark { color: var(--chrome-ink); }
+#bar .proj { margin-left: 6px; padding-left: 12px; border-left: 1px solid var(--chrome-line); border-radius: 0 6px 6px 0; }
+.hero-brand { display: flex; align-items: center; justify-content: center; gap: 18px; }
 #bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--chrome); color: var(--chrome-ink); border-bottom: 1px solid var(--chrome-line); flex-wrap: wrap; }
 #bar .proj { border-color: transparent; background: transparent; font-weight: 700; font-size: 15px; max-width: 34vw; display: inline-flex; align-items: center; gap: 8px; padding-left: 4px; }
 #bar .proj:hover { background: var(--accent-soft); }

@@ -3,12 +3,8 @@
 # 翻译检查工具 - 启动脚本（后端版本）
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$SCRIPT_DIR/deploy.env" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$SCRIPT_DIR/deploy.env"
-  set +a
-fi
+# 读 deploy.env，并补上没填的默认值（SERVICE_NAME、BACKEND_PORT、CHECK_PATH）
+source "$SCRIPT_DIR/deploy/env.sh" || exit 1
 BACKEND_DIR="$SCRIPT_DIR/backend"
 PID_FILE="$SCRIPT_DIR/backend.pid"
 LOG_DIR="$SCRIPT_DIR/logs"
@@ -85,7 +81,7 @@ if [ -f "$PID_FILE" ]; then
     if ps -p "$OLD_PID" -o args= 2>/dev/null | grep -q "app.py"; then
         echo -e "${YELLOW}停止旧版后端进程 (PID: $OLD_PID)${NC}"
         kill "$OLD_PID"
-        # 等旧进程退出、释放 5000 端口，最多 10 秒
+        # 等旧进程退出、释放端口，最多 10 秒
         for i in $(seq 1 10); do
             ps -p "$OLD_PID" > /dev/null 2>&1 || break
             sleep 1
@@ -103,31 +99,37 @@ echo "5. 启动后端服务..."
 # 每次都重新渲染服务文件，模板改动（如内存上限）随代码一起生效
 "$SCRIPT_DIR/deploy/install_service.sh" || exit 1
 # 已在运行时用 restart，确保加载拉取后的新代码
-systemctl --user restart transtool-py.service
+systemctl --user restart "$SERVICE_NAME.service"
 
 # 等待服务启动
 for i in $(seq 1 10); do
     sleep 1
-    if curl -s http://localhost:5000/api/health > /dev/null; then
+    if curl -s "http://localhost:$BACKEND_PORT/api/health" > /dev/null; then
         break
     fi
 done
 
 # 6. 测试服务
 echo "6. 测试服务..."
-if curl -s http://localhost:5000/api/health > /dev/null; then
+if curl -s "http://localhost:$BACKEND_PORT/api/health" > /dev/null; then
     echo -e "${GREEN}✓ 服务正常运行${NC}\n"
 else
-    echo -e "${RED}错误: 服务未响应，请查看: systemctl --user status transtool-py 或 $LOG_DIR/backend.log${NC}"
+    echo -e "${RED}错误: 服务未响应，请查看: systemctl --user status $SERVICE_NAME 或 $LOG_DIR/backend.log${NC}"
     exit 1
 fi
 
 # 7. Nginx 配置提示
 echo -e "${YELLOW}=== 下一步: 配置 Nginx ===${NC}\n"
-echo "1. 生成本地 nginx.conf 并加入 Nginx:"
+echo "1. 生成本地的 nginx 配置并加入 Nginx:"
 echo -e "   ${GREEN}$SCRIPT_DIR/render_nginx.sh${NC}"
-echo -e "   ${GREEN}sudo cp $SCRIPT_DIR/nginx.conf /etc/nginx/sites-available/transtool-py${NC}"
-echo -e "   ${GREEN}sudo ln -sf /etc/nginx/sites-available/transtool-py /etc/nginx/sites-enabled/${NC}"
+if [ -n "${LINK_SERVER_NAME:-}" ]; then
+  # 配了域名站点：只启用它。同一台机器上另有一份在用 80 端口站点时，这一份的 nginx.conf 不要启用
+  echo -e "   ${GREEN}sudo cp $SCRIPT_DIR/nginx.link.conf /etc/nginx/sites-available/babacat-link${NC}"
+  echo -e "   ${GREEN}sudo ln -sf /etc/nginx/sites-available/babacat-link /etc/nginx/sites-enabled/${NC}"
+else
+  echo -e "   ${GREEN}sudo cp $SCRIPT_DIR/nginx.conf /etc/nginx/sites-available/$SERVICE_NAME${NC}"
+  echo -e "   ${GREEN}sudo ln -sf /etc/nginx/sites-available/$SERVICE_NAME /etc/nginx/sites-enabled/${NC}"
+fi
 echo ""
 echo "2. 测试并重载 Nginx:"
 echo -e "   ${GREEN}sudo nginx -t${NC}"
@@ -135,11 +137,11 @@ echo -e "   ${GREEN}sudo systemctl reload nginx${NC}"
 echo ""
 echo "3. 访问地址（PUBLIC_ORIGIN 在 deploy.env 中配置，未设置时见下方本机地址）:"
 if [ -n "${PUBLIC_ORIGIN:-}" ]; then
-  echo -e "   对外: ${GREEN}${PUBLIC_ORIGIN}/transtool-py/index.html?project=game1${NC}"
+  echo -e "   对外: ${GREEN}${PUBLIC_ORIGIN}/$CHECK_PATH/index.html?project=game1${NC}"
 else
   echo "   提示: 复制 deploy.env.template 为 deploy.env 并设置 PUBLIC_ORIGIN 以显示公网/对外地址"
 fi
-echo -e "   本机: ${GREEN}http://127.0.0.1/transtool-py/index.html?project=game1${NC}"
+echo -e "   本机: ${GREEN}http://127.0.0.1/$CHECK_PATH/index.html?project=game1${NC}"
 echo ""
 echo "后端日志: $LOG_DIR/backend.log"
 echo -e "停止服务: ${GREEN}./stop.sh${NC}   查看状态: ${GREEN}./status.sh${NC}\n"

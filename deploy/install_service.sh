@@ -1,11 +1,11 @@
 #!/bin/bash
-# 安装 / 更新 systemd 用户服务 transtool-py（不需要 sudo，首次需管理员开启 linger 一次）
+# 安装 / 更新 systemd 用户服务（名字取 deploy.env 里的 SERVICE_NAME，默认 transtool-py；不需要 sudo，首次需管理员开启 linger 一次）
 # 用法：deploy/install_service.sh    可用环境变量 MEMORY_HIGH / MEMORY_MAX 覆盖内存上限
 set -e
 
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UNIT_DIR="$HOME/.config/systemd/user"
-UNIT="$UNIT_DIR/transtool-py.service"
+source "$APP_ROOT/deploy/env.sh"
+UNIT="$SERVICE_UNIT_DIR/$SERVICE_NAME.service"
 MEMORY_HIGH="${MEMORY_HIGH:-900M}"
 MEMORY_MAX="${MEMORY_MAX:-1100M}"
 
@@ -13,14 +13,14 @@ case "$APP_ROOT" in
     *'|'*) echo "错误：安装路径不能包含 | 字符：$APP_ROOT" >&2; exit 1 ;;
 esac
 
-mkdir -p "$UNIT_DIR" "$APP_ROOT/logs"
+mkdir -p "$SERVICE_UNIT_DIR" "$APP_ROOT/logs"
 sed -e "s|__APP_ROOT__|$APP_ROOT|g" \
     -e "s|__MEMORY_HIGH__|$MEMORY_HIGH|g" \
     -e "s|__MEMORY_MAX__|$MEMORY_MAX|g" \
     "$APP_ROOT/deploy/transtool-py.service.template" > "$UNIT"
 
 systemctl --user daemon-reload
-systemctl --user enable transtool-py.service >/dev/null
+systemctl --user enable "$SERVICE_NAME.service" >/dev/null
 echo "已安装：$UNIT（MemoryHigh=$MEMORY_HIGH MemoryMax=$MEMORY_MAX）"
 
 if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != "yes" ]; then

@@ -1,12 +1,12 @@
 #!/bin/bash
-# 登录账号管理：管理页（croky.html），以及译稿台链接版（加 --link）。密码文件只有 root 能改，需用 sudo 运行。
+# 登录账号管理：管理页（croky.html），以及域名站点（加 --link）。密码文件只有 root 能改，需用 sudo 运行。
 #
 # 用法（管理页）：
 #   sudo deploy/admin_password.sh                设置 / 重设 admin 的密码（忘记密码时用这个）
 #   sudo deploy/admin_password.sh 用户名         设置 / 重设指定账号的密码（不存在就新增）
 #   sudo deploy/admin_password.sh --list         列出所有账号
 #   sudo deploy/admin_password.sh --delete 用户名  删除账号
-# 译稿台链接版的账号存在另一个文件里：在最前面加 --link，其余一样（不指定用户名时是 baba）
+# 域名站点的账号存在另一个文件里：在最前面加 --link，其余一样（不指定用户名时是 baba）
 #   sudo deploy/admin_password.sh --link 用户名
 #   sudo deploy/admin_password.sh --link --list
 #
@@ -19,9 +19,11 @@ if [ "${1:-}" = "--link" ]; then
     shift
     HTPASSWD_FILE=/etc/nginx/babacat-link.htpasswd
     DEFAULT_USER=baba
-    WHERE=译稿台链接版
+    WHERE=域名站点
 fi
-HTPASSWD_FILE="${HTPASSWD_FILE:-/etc/nginx/transtool-py.htpasswd}"
+# 管理页的账号文件按服务名取：同一台机器上的两份各用各的
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
+HTPASSWD_FILE="${HTPASSWD_FILE:-/etc/nginx/$SERVICE_NAME.htpasswd}"
 NGINX_GROUP="${NGINX_GROUP:-www-data}"   # nginx 运行时的用户组，需要能读这个文件
 
 die() { echo "错误：$*" >&2; exit 1; }

@@ -5,6 +5,8 @@ Web_py 统一配置文件
 """
 
 import os
+import re
+import shlex
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent
@@ -25,14 +27,17 @@ def _parse_deploy_env_file(path: Path) -> dict:
             continue
         k, _, v = line.partition("=")
         k, v = k.strip(), v.strip()
-        if len(v) >= 2 and v[0] in '"\'' and v[0] == v[-1]:
-            v = v[1:-1]
+        try:
+            # 和 shell 读这个文件的结果一致：去掉引号和行尾的 # 注释
+            v = "".join(shlex.split(v, comments=True)[:1])
+        except ValueError:
+            continue
         data[k] = os.path.expandvars(v)
     return data
 
 
 def _load_deploy_env():
-    global PUBLIC_ORIGIN, NGINX_SERVER_NAME, _deploy_data
+    global PUBLIC_ORIGIN, NGINX_SERVER_NAME, CHECK_PATH, _deploy_data
     _deploy_data = _parse_deploy_env_file(_DEPLOY_ENV_PATH)
     # 环境变量优先生效，便于容器/CI 覆盖
     PUBLIC_ORIGIN = os.environ.get(
@@ -41,11 +46,21 @@ def _load_deploy_env():
     NGINX_SERVER_NAME = os.environ.get(
         "TRANSTOOL_NGINX_SERVER_NAME", _deploy_data.get("NGINX_SERVER_NAME", "localhost")
     ).strip()
+    # 检查页、管理页在网址里的那一段路径（nginx 配置也按它生成）
+    path = _deploy_data.get("CHECK_PATH", "").strip() or "transtool-py"
+    CHECK_PATH = path if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", path) else "transtool-py"
+
+
+def _backend_port() -> int:
+    """后端在本机监听的端口：deploy.env 里的 BACKEND_PORT，没填或不是合法端口就用 5000"""
+    raw = _deploy_data.get("BACKEND_PORT", "").strip()
+    return int(raw) if re.fullmatch(r"[0-9]{4,5}", raw) and 1024 <= int(raw) <= 65535 else 5000
 
 
 _deploy_data = {}
 PUBLIC_ORIGIN = ""
 NGINX_SERVER_NAME = "localhost"
+CHECK_PATH = "transtool-py"
 _load_deploy_env()
 
 
@@ -57,7 +72,7 @@ def reload_deploy_env():
 def get_public_app_base_url() -> str:
     """项目列表页「打开项目」使用的基础 URL（到 index.html，无查询串）。"""
     if PUBLIC_ORIGIN:
-        return f"{PUBLIC_ORIGIN}/transtool-py/index.html"
+        return f"{PUBLIC_ORIGIN}/{CHECK_PATH}/index.html"
     return ""
 
 
@@ -90,7 +105,7 @@ DATA_FOLDER_NAME = 'data'
 
 # Flask 监听地址和端口
 FLASK_HOST = '0.0.0.0'
-FLASK_PORT = 5000
+FLASK_PORT = _backend_port()
 
 # 是否启用调试模式（生产环境设为 False）
 DEBUG_MODE = False
@@ -98,22 +113,7 @@ DEBUG_MODE = False
 # 是否启用多线程
 THREADED = True
 
-# ==================== Nginx 配置建议 ====================
-
-# 注意：修改 MAX_FILE_SIZE_MB 后，也需要同步修改由 nginx.conf.template 生成的 nginx.conf 中的：
-# client_max_body_size {MAX_FILE_SIZE_MB}M;
-
-def get_nginx_config_hint():
-    """返回 Nginx 配置建议"""
-    return f"""
-请确保 nginx.conf 中设置了相应的文件大小限制：
-
-location ^~ /transtool-py/api/ {{
-    ...
-    client_max_body_size {MAX_FILE_SIZE_MB}M;
-    ...
-}}
-"""
+# 注意：修改 MAX_FILE_SIZE_MB 后，也要同步修改 nginx 模板里的 client_max_body_size
 
 # ==================== 错误提示文本 ====================
 

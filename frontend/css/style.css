@@ -74,13 +74,13 @@ body {
     gap: 20px;
 }
 
-.banner-title {
-    font-size: 20px;
-    font-weight: 700;
-    color: #ffffff;
-    letter-spacing: 1px;
-    white-space: nowrap;
-}
+/* 字標 paw（連同「稿檢」兩個字）：用遮罩上色 */
+.banner-brand { display: inline-flex; align-items: center; gap: 12px; align-self: center; }
+.banner-ico { width: 30px; height: 30px; border-radius: 50%; }
+/* 標誌比一行字高：旁邊的文字跟它垂直居中，不再按文字基線對齊 */
+.banner-brand ~ * { align-self: center; }
+.banner-wordmark { height: 46px; aspect-ratio: 1.945; background: #ffffff; -webkit-mask: url(../img/paw.svg) center / contain no-repeat; mask: url(../img/paw.svg) center / contain no-repeat; }
+
 
 .banner-project-info {
     display: none;

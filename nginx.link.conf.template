@@ -1,13 +1,18 @@
-# 译稿台链接版：HTTPS、单独的端口、要账号密码。和 80 端口上的检查页、管理页是两个站点，互不影响。
-# 这个地址下只开放两样：工具页面本身（管理页上「发布」的那一份），和工具要用的接口 /api/tool/。
-# 管理页、检查页和其他接口在这里一律 404。
+# 域名站点：HTTPS、单独的端口、要账号密码。和 80 端口上的站点是两个站点，互不影响。
+# 这个地址下有三样：
+#   /__LOAF_PATH__/    译稿台（管理页上「发布」的那一份）
+#   /__CHECK_PATH__/   检查页 index.html、管理页 croky.html
+#   /api/tool/         译稿台用的接口
+# 其他路径一律 404。
 
-# 限速：公网上只有一组账号挡着，不能让人不停地猜。每个来源地址每秒最多 10 次，偶尔一阵多到 30 次也放行，再多回 429
-limit_req_zone $binary_remote_addr zone=babacat_link:1m rate=10r/s;
+# 限速：公网上只有账号挡着，不能让人不停地猜。每个来源地址每秒最多 20 次，偶尔一阵多到 100 次也放行，再多回 429
+# （打开一次管理页要取十几个文件外加每个项目一张缩略图，一阵放行的数量要够它用）
+limit_req_zone $binary_remote_addr zone=babacat_link:1m rate=20r/s;
 
-# 日志里不留项目密钥：接口地址 /api/tool/project/<项目>/<密钥>/… 里的密钥记成 "-"
-map $request_uri $babacat_link_log_uri {
-    ~^(?<head>/api/tool/project/[^/?]+/)[^/?]+(?<tail>.*)$ "$head-$tail";
+# 日志里不留项目密钥：接口地址 …/api/tool/project/<项目>/<密钥>/… 里的密钥记成 "-"（前面带别的路径的也一样）。
+# 按整理过的地址（$uri）来认，写成 /api//tool/、/api/%74ool/ 这类变形的也遮得住
+map $uri $babacat_link_log_uri {
+    ~^(?<head>.*?/api/tool/project/[^/]+/)[^/]+(?<tail>.*)$ "$head-$tail$is_args$args";
     default $request_uri;
 }
 log_format babacat_link '$remote_addr - $remote_user [$time_local] "$request_method $babacat_link_log_uri" $status $body_bytes_sent';
@@ -25,25 +30,36 @@ server {
     # 用 http:// 打开这个端口时，转到 https://
     error_page 497 =301 https://$host:$server_port$request_uri;
 
-    # 账号用 sudo deploy/admin_password.sh --link 管理，见 TUTORIAL.md「译稿台链接版」
+    # 全站都要登录：组员用共用账号（sudo deploy/admin_password.sh --link），见 TUTORIAL.md「域名站点」。
+    # 管理页和管理接口在下面另外指定只认管理员账号。两处用同一个登录框名字，浏览器登录一次就够：
+    # 管理员的账号要在两个账号文件里各建一份（同名同密码），这样他登录一次哪里都能进；组员的账号进不了管理页。
     auth_basic           "BabaCAT";
     auth_basic_user_file /etc/nginx/babacat-link.htpasswd;
-    limit_req zone=babacat_link burst=30 nodelay;
+    limit_req zone=babacat_link burst=100 nodelay;
     limit_req_status 429;
     limit_req_log_level notice;   # 被限速的请求不进错误日志（那里会带完整地址）
 
-    # 传输时压缩（网页默认就会压，这里补上接口返回的 JSON）
+    # 传输时压缩（网页默认就会压，这里补上样式、脚本和接口返回的 JSON）
     gzip on;
-    gzip_types application/json;
+    gzip_types application/json text/css application/javascript image/svg+xml;
     gzip_proxied any;
     gzip_min_length 1024;
 
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy no-referrer always;
 
-    # 工具页面：直接给「已发布」的那一份，管理页点了发布这里就是新版。
+    # 转给后端时带的请求头。写在这一层，下面每个转发的地方都用它（各处不要再单独写 proxy_set_header，写了这里的就不生效）
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Authorization "";   # 登录用的账号只给 nginx 用，不往后端传
+
+    # ===== 译稿台 =====
+    # 直接给「已发布」的那一份，管理页点了发布这里就是新版。
     # no-cache：浏览器可以存，但每次用之前先问一声，没变就不重新下载（回 304）
-    location = / {
+    location = /__LOAF_PATH__ { return 301 /__LOAF_PATH__/$is_args$args; }
+    location = /__LOAF_PATH__/ {
         root __RELEASE_DIR__;
         try_files /published.html =404;
         charset utf-8;
@@ -52,17 +68,62 @@ server {
         add_header Referrer-Policy no-referrer always;
     }
 
-    # 工具用的接口（术语、错词库、版本号、更新纪录、登记术语）：转给本机的后端，仍然要项目和密钥
+    # 译稿台用的接口（术语、错词库、版本号、更新纪录、登记术语）：转给本机的后端，仍然要项目和密钥
     location /api/tool/ {
-        proxy_pass http://127.0.0.1:5000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header Authorization "";   # 上面那组账号只给 nginx 用，不往后端传
+        proxy_pass http://127.0.0.1:__BACKEND_PORT__;
         client_max_body_size 1m;
         # 错误日志会带完整地址（含密钥）：这一段只记严重错误，后端连不上之类看访问日志里的 502
         error_log /var/log/nginx/babacat_link_error.log crit;
+    }
+
+    # ===== 检查页、管理页 =====
+    location = /__CHECK_PATH__ { return 301 /__CHECK_PATH__/index.html$is_args$args; }
+
+    # 译稿台的接口只从上面的 /api/tool/ 走（那里的日志不留密钥），不让它从检查页的接口这边绕进去
+    location ^~ /__CHECK_PATH__/api/tool/ { return 404; }
+
+    # 检查页的接口
+    location ^~ /__CHECK_PATH__/api/ {
+        proxy_pass http://127.0.0.1:__BACKEND_PORT__/api/;
+        # 检查大表格要时间
+        proxy_read_timeout 300;
+        proxy_connect_timeout 300;
+        proxy_send_timeout 300;
+        # 文件上限 10MB，上传时表单编码另有少量开销，留 1M 余量
+        client_max_body_size 11M;
+    }
+
+    # 管理页和管理接口：只认管理员账号（sudo deploy/admin_password.sh，不加 --link）
+    location = /__CHECK_PATH__/croky.html {
+        auth_basic_user_file /etc/nginx/__SERVICE_NAME__.htpasswd;
+        alias __FRONTEND_ROOT__/croky.html;
+        add_header Cache-Control no-cache always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+    }
+    location = /__CHECK_PATH__/api/projects {
+        auth_basic_user_file /etc/nginx/__SERVICE_NAME__.htpasswd;
+        proxy_pass http://127.0.0.1:__BACKEND_PORT__/api/projects;
+    }
+    location = /__CHECK_PATH__/api/reload-config {
+        auth_basic_user_file /etc/nginx/__SERVICE_NAME__.htpasswd;
+        proxy_pass http://127.0.0.1:__BACKEND_PORT__/api/reload-config;
+    }
+
+    # 检查页不缓存，部署后组员刷新即可看到新版（css/js 链接带版本号）
+    location = /__CHECK_PATH__/index.html {
+        alias __FRONTEND_ROOT__/index.html;
+        add_header Cache-Control no-cache always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+    }
+    # 样式、脚本、图片
+    location /__CHECK_PATH__/ {
+        alias __FRONTEND_ROOT__/;
+        try_files $uri $uri/ =404;
+        add_header Cache-Control "public, max-age=86400" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
     }
 
     location / { return 404; }

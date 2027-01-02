@@ -4,7 +4,8 @@
  */
 
 // API 基礎 URL
-const API_BASE_URL = '/transtool-py/api';
+// 相對位置：頁面在哪個路徑下，接口、圖片就跟著在哪（路徑只由 nginx 配置決定）
+const API_BASE_URL = 'api';
 /** 由 /api/client-config 或當前頁 origin 解析，見 initProjectBaseUrl */
 let PROJECT_BASE_URL = '';
 
@@ -25,7 +26,7 @@ function resolveProjectBaseUrl(data) {
     if (data && data.publicAppBaseUrl) {
         return data.publicAppBaseUrl;
     }
-    return `${window.location.origin}/transtool-py/index.html`;
+    return new URL('index.html', window.location.href).href;
 }
 
 async function initProjectBaseUrl() {
@@ -230,8 +231,8 @@ function createProjectCard(projectId, project) {
     const accent = /^#[0-9a-fA-F]{6}$/.test(project.accentColor || '') ? `--card-accent: ${project.accentColor};` : '';
     const thumb = project.thumbnail;
     const thumbUrl = thumb
-        ? `/transtool-py/img/thumbs/${encodeURIComponent(thumb.file)}?v=${thumb.version}`
-        : `/transtool-py/img/${encodeURIComponent(project.bgImage || '')}`;
+        ? `img/thumbs/${encodeURIComponent(thumb.file)}?v=${thumb.version}`
+        : `img/${encodeURIComponent(project.bgImage || '')}`;
     const thumbHtml = project.bgImage
         ? `<div class="project-thumb" style="background-image: url('${thumbUrl}');${accent}"></div>`
         : (accent ? `<div class="project-accent-bar" style="${accent}"></div>` : '');

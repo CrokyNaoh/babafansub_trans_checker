@@ -2,7 +2,8 @@
  * 翻譯檢查工具 - 前端交互邏輯（後端處理版本）
  */
 
-const API_BASE = '/transtool-py/api';
+// 相對位置：頁面在哪個路徑下，接口、圖片就跟著在哪（路徑只由 nginx 配置決定）
+const API_BASE = 'api';
 
 // DOM 元素
 const fileInput = document.getElementById('fileInput');
@@ -479,7 +480,7 @@ async function loadProjectInfo(projectId) {
         applyAccentColor(currentProject.accentColor);
 
         if (currentProject.bgImage) {
-            const imgUrl = '/transtool-py/img/' + currentProject.bgImage;
+            const imgUrl = 'img/' + currentProject.bgImage;
             const img = new Image();
             img.onload = function () {
                 bgLayer.style.backgroundImage = 'url(' + imgUrl + ')';

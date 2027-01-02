@@ -36,6 +36,7 @@ nginx.link.conf*
 !/data/projects.json.template
 
 /frontend/img/*
+!/frontend/img/paw.svg
 # 网站图标随代码发布（其余 img 为各项目背景图，不入库）
 !/frontend/img/favicon-16.png
 !/frontend/img/favicon-32.png
