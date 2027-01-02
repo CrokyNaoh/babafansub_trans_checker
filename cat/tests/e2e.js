@@ -1151,10 +1151,15 @@ const log = (...a) => console.log('·', ...a);
     await page.waitForSelector('dialog .chips .chip-btn');
     await page.click('dialog .chip-btn:has-text("紅色")');
     await page.click('dialog .chip-btn:text-is("' + stageName + '")');
-    if (ghost) await page.click('dialog .chip-btn:text-is("顯示原文")');
+    assert.equal(await page.locator('dialog .chip-btn:text-is("顯示原文")').count(), 0, '導入時不問要不要顯示原文');
     await page.click('dialog .dlg-foot button.primary');
     await page.waitForFunction((n) => document.getElementById('proj-name').textContent === n, (table || path.basename(file, '.xlsx')) + '・紅色・' + stageName, { timeout: 60000 });
     await waitSaved(/已保存/);
+    if (ghost) {   // 「空白格顯示原文」只在翻譯界面開
+      await page.click('#btn-ghost');
+      await page.waitForFunction(() => BC.app.S.proj.ghost === true);
+      await waitSaved(/已保存/);
+    }
   };
   const exportTo = async (name) => {
     await waitSaved(/已保存/);

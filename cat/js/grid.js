@@ -896,7 +896,7 @@
   /** 「空格顯示原文」開關：空格子用灰色顯示原文，還是留空。只是顯示，不動譯文 */
   function ghostSwitch() {
     return h('button', { type: 'button', id: 'btn-ghost', class: 'ghost-sw' + (S.proj.ghost ? ' on' : ''), role: 'switch', 'aria-checked': S.proj.ghost ? 'true' : 'false',
-      title: '空白格用灰色顯示原文' }, h('i', { class: 'sw' }), h('span', { class: 'sw-text' }, '空白格顯示原文'));
+      title: '空白格用灰色顯示原文，修改後才算譯過' }, h('i', { class: 'sw' }), h('span', { class: 'sw-text' }, '空白格顯示原文'));
   }
 
   function onHeadClick(ev) {

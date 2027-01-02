@@ -84,10 +84,9 @@
     }
 
     // 階段：不設默認值，必須自己選
-    let stage = null, ghost = false;
+    let stage = null;
     const STAGES = Object.entries(BC.dicts.STAGE_NAME).filter(([value]) => value !== 'unify');   // 統一不在可選項裡（見下面）
     const stageChips = h('div', { class: 'chips' });
-    const ghostBox = h('div', { class: 'field', hidden: true });
     // 統一用的表格（有「回看留檔」列、而且裡面已經有內容，也就是回看稿已經匯總進來）：
     // 階段只能是統一、顏色就是全部，都不用選，對話框裡也不列出來。這樣的表格也就不能被當成初翻、校對、回看導入。
     // 組員拿到的表格這一列是空的或根本沒有，走的是平常的流程，看不到「統一」這回事
@@ -107,9 +106,8 @@
       }
       stageChips.textContent = '';
       for (const [value, label] of STAGES) {
-        addChip(stageChips, value === stage, label, () => { stage = value; ghostBox.hidden = value !== 'first'; });
+        addChip(stageChips, value === stage, label, () => { stage = value; });
       }
-      ghostBox.hidden = stage !== 'first';
     }
 
     function loadSheet() {
@@ -133,11 +131,6 @@
     selSheet.addEventListener('change', guard(() => { sheetIdx = +selSheet.value; loadSheet(); }));
     loadSheet();
 
-    const ghostChips = h('div', { class: 'chips' });
-    for (const [value, label] of [[false, '留空'], [true, '顯示原文']]) {
-      addChip(ghostChips, value === ghost, label, () => { ghost = value; });
-    }
-    ghostBox.append(h('span', null, '還沒翻譯的格子'), ghostChips, h('small', null, '灰色的原文改過才算譯文；只有標點的句子，光標經過就算。'));
     colorField.append(h('span', null, '我的顏色'), chips, info);
     stageField.append(h('span', null, '現在的階段'), stageChips);
     renderStages();
@@ -192,7 +185,7 @@
       await store.createProject({
         id, name, fileName: table + '.xlsx', sheetIdx, sheetName: wb.sheets[sheetIdx].name,
         cols: { ja, zh, color: ci, tag: cols.tag, dup: cols.dup, file: cols.file, review: cols.review, proof: cols.proof, first: cols.first, note: cols.note },
-        color: chosen === ALL ? null : chosen, stage, ghost: stage === 'first' && ghost,
+        color: chosen === ALL ? null : chosen, stage, ghost: false,
         remote: { project: cfg.info.project, code: cfg.info.code }, limit: cfg.info.limit, lineLimit: cfg.info.lineLimit, sameLines: cfg.info.sameLines,
         rev: 0, created: now,
       }, buf, list);
@@ -209,7 +202,6 @@
       content.length > 1 ? field('工作表', selSheet) : null,
       colBox,
       colorField, stageField, unifyLine,
-      ghostBox,
       h('div', { class: 'muted' }, '進度自動保存到存檔文件夾「' + wd.state().name + '」。裡面的文件請不要改名、刪除或用 Excel 修改。')
     ), [{ text: '開始翻譯', primary: true, onclick: start }]);
   }
