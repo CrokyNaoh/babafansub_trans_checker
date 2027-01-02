@@ -104,7 +104,7 @@ const log = (...a) => console.log('·', ...a);
   // 測試用的派發表格：稿件 + info 頁簽。術語和錯詞庫都指向「指定地址」
   const termRows = await xlsx.readSheet(await xlsx.open(fs.readFileSync(termFile)), 0);
   const terms = parseTermRows(termRows);
-  served['/tool/project/demo/k123'] = Buffer.from(JSON.stringify({ id: 'demo', name: '測試項目', tags: ['alpha', 'demo'], terms: { version: 't', word: terms } }));
+  served['/tool/project/demo/k123'] = Buffer.from(JSON.stringify({ id: 'demo', name: '測試項目', tags: ['alpha', 'demo'], terms: { version: 't', word: terms }, checkUrl: 'http://check.test/chk/index.html' }));
   // 新的列順序：F 繁中翻譯、G 校對留檔、H 初翻留檔、I 備註
   const HEAD = ['file', '顏色', '標籤', '重複標記', '日本語原文', '繁中翻譯', '校對留檔', '初翻留檔', '備註'];
   // info 頁簽的固定格式：五行都要有；項目和密鑰必填，其餘的值可以空著
@@ -215,6 +215,12 @@ const log = (...a) => console.log('·', ...a);
   // 第一次使用：先選存檔文件夾，選好之後才出現導入
   assert.equal(await page.isVisible('#btn-import2'), false);
   log('首頁（未選存檔文件夾）', await page.textContent('#btn-workdir'), '；', await page.textContent('#wd-hint'));
+  // 還沒選文件夾時就能看到網盤的指引（想換電腦接著翻的人，一開始就把文件夾建在網盤裡）；沒有稿件時頂欄沒有去稿檢的入口
+  assert.ok(/想在另一台電腦接著翻，請把它建在網盤的同步目錄裡。/.test(await page.textContent('#wd-hint')));
+  await page.click('#btn-wd-sync0');
+  assert.ok(/已經有進度的話，先關掉譯稿台的頁面/.test(await page.textContent('#sync-guide')));
+  await page.click('dialog[open] .dlg-foot button.primary');
+  assert.equal(await page.isVisible('#btn-check'), false);
   await page.click('#btn-workdir');
   await page.waitForSelector('#btn-import2');
   assert.equal(await page.isVisible('#btn-workdir'), false);
@@ -316,10 +322,12 @@ const log = (...a) => console.log('·', ...a);
     const DENIED = '項目非法，請聯絡負責人。';
     const foot = () => page.evaluate(() => { const f = document.getElementById('dict-info'); return [f.textContent, f.classList.contains('retry'), f.title]; });
     // 在詞庫窗口裡點「立即更新」時才發現：窗口關掉，提示留著
+    await page.waitForSelector('#btn-check:visible');
     await page.click('#btn-dicts');
     refuse();
     await page.click('dialog button:has-text("立即更新")');
     await page.waitForSelector('.toast.error.sticky:has-text("' + DENIED + '")');
+    assert.equal(await page.isVisible('#btn-check'), false, '之前認、現在不認了：去稿檢的入口要收起來');
     assert.equal(await page.locator('dialog').count(), 0, '項目非法時不能還留著寫了詞庫內容的窗口');
     assert.deepEqual(await foot(), ['⚠ ' + DENIED, false, '']);
     await page.click('.toast.error:has-text("' + DENIED + '") .toast-x');
@@ -328,6 +336,17 @@ const log = (...a) => console.log('·', ...a);
     await page.waitForSelector('#grid .row .c-zh textarea', { timeout: 120000 });
     await page.waitForFunction((t) => document.getElementById('dict-info').textContent === t, '⚠ ' + DENIED, { timeout: 30000 });
     assert.deepEqual(await foot(), ['⚠ ' + DENIED, false, '']);
+    // 不認的項目自己在後面再問，間隔逐步拉長：10 分鐘、30 分鐘、1 小時，之後和平常一樣 4 小時
+    {
+      const ask = async (minutesAgo) => {
+        await page.evaluate((m) => { BC.app.S.lastPull = Date.now() - m * 60 * 1000; document.dispatchEvent(new Event('visibilitychange')); }, minutesAgo);
+        await page.waitForTimeout(700);
+        return page.evaluate(() => BC.app.S.deniedAsks);
+      };
+      assert.equal(await page.evaluate(() => BC.app.S.deniedAsks), 1);
+      assert.deepEqual([await ask(9), await ask(11), await ask(29), await ask(31), await ask(59), await ask(61), await ask(61), await ask(239), await ask(241)], [1, 2, 2, 3, 3, 4, 4, 4, 5]);
+      assert.equal(await page.isVisible('#btn-check'), false, '後台不認的項目沒有去稿檢的入口');
+    }
     await page.click('#dict-info');
     await page.waitForTimeout(500);
     assert.equal(await page.locator('.toast.error').count(), 0, '項目非法時底部那一行點了沒反應');
@@ -339,7 +358,14 @@ const log = (...a) => console.log('·', ...a);
     await page.reload();
     await page.waitForSelector('#grid .row .c-zh textarea', { timeout: 120000 });
     await page.waitForFunction(() => /^術語 \d+ 條/.test(document.getElementById('dict-info').textContent), null, { timeout: 30000 });
+    assert.equal(await page.evaluate(() => BC.app.S.deniedAsks), 0, '後台認了就重新計數');
     log('項目非法', '底部狀態行和詞庫窗口只顯示一句');
+    // 頂欄上去稿檢的入口：後台給了檢查頁的地址才有，點了在新頁簽打開本項目的檢查頁
+    await page.waitForSelector('#btn-check:visible');
+    assert.equal(await page.getAttribute('#btn-check', 'title'), '打開本項目霸霸稿檢頁面');
+    await page.evaluate(() => { window.opened = []; window.open = (...a) => { window.opened.push(a); }; });
+    await page.click('#btn-check');
+    assert.deepEqual(await page.evaluate(() => window.opened), [['http://check.test/chk/index.html?project=demo', '_blank', 'noopener']]);
   }
 
   // 第一行：輸入含錯詞、易錯字、換行、全角空格的譯文

@@ -43,6 +43,8 @@ body { display: flex; flex-direction: column; font: var(--font)/1.6 "Microsoft J
 [lang=ja] { font-family: "BC Ja Dash", "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", sans-serif; }
 button, select, input, textarea { font: inherit; color: inherit; }
 svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+/* 去稿檢的入口：paw 標誌裡的 p 加外圈，用稿檢的粉色（和 loaf 標誌上的粉是同一個）。比別的圖標大一號才放得下爪印；線寬按比例減，圈和旁邊「？」的圈一樣粗 */
+#btn-check svg.i { width: 20px; height: 20px; stroke-width: 1.36; vertical-align: -5px; color: #dc5a8a; }
 button { border: 1px solid var(--btn-line); background: var(--btn); border-radius: var(--radius-s); padding: 3px 11px; cursor: pointer; transition: background .12s, border-color .12s; }
 button:hover { border-color: var(--accent-line); background: var(--accent-soft); }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }

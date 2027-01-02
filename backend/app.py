@@ -374,6 +374,8 @@ def tool_project(project_id, key):
         'name': project.get('name', project_id),
         'tags': tags if isinstance(tags, list) else [],
         'terms': term_dict,
+        # 檢查頁的地址：工具頂欄上「打開本項目的稿檢」用，沒配 PUBLIC_ORIGIN 就沒有
+        'checkUrl': config.get_public_app_base_url() or None,
     })
 
 

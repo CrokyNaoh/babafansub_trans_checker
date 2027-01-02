@@ -95,12 +95,16 @@ def test_changed_dict_is_sent_in_full_even_with_the_old_tag(client, monkeypatch)
     assert after.headers['ETag'] != tag
 
 
-def test_project_needs_the_right_key(client):
+def test_project_needs_the_right_key(client, monkeypatch):
+    monkeypatch.setattr(app_module.config, 'get_public_app_base_url', lambda: '')
     ok = client.get(f"/api/tool/project/a/{key('a')}")
     assert ok.status_code == 200
     assert ok.headers['Access-Control-Allow-Origin'] == '*'
-    # 只返回工具需要的：標籤和術語；不帶主題色、背景圖等網站自己用的設置
-    assert ok.get_json() == {'id': 'a', 'name': '甲', 'tags': ['x', 'y'], 'terms': {'version': 't1', 'word': WORDS}}
+    # 只返回工具需要的：標籤、術語和檢查頁的地址；不帶主題色、背景圖等網站自己用的設置
+    assert ok.get_json() == {'id': 'a', 'name': '甲', 'tags': ['x', 'y'], 'terms': {'version': 't1', 'word': WORDS}, 'checkUrl': None}
+    # 配了對外地址時帶上檢查頁的地址（工具頂欄上「打開本項目的稿檢」用）
+    monkeypatch.setattr(app_module.config, 'get_public_app_base_url', lambda: 'https://cat.example.com:9443/chk/index.html')
+    assert client.get(f"/api/tool/project/a/{key('a')}").get_json()['checkUrl'] == 'https://cat.example.com:9443/chk/index.html'
     # 用了項目自己指定的詞典文件
     assert client.get(f"/api/tool/project/b/{key('b')}").get_json()['terms']['version'] == 't2'
     # 還沒有術語詞典的項目返回空的術語（把甲的詞典文件拿掉來模擬）

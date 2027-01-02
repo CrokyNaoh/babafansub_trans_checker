@@ -25,6 +25,8 @@
     find: null, dups: null,            // 查找欄的狀態（find.js 設）、重複句分組（grid.js 設）
     tmStamp: 0,                        // 加一就讓各行記著的相似句結果作廢
     lastPull: 0, pullError: false, denied: false,   // 上次取詞庫的時間、打開時沒取到、後台不認這個項目
+    deniedAsks: 0,   // 後台連續幾次不認這個項目
+    checkUrl: '',    // 稿檢頁的地址（後台給的；沒給就沒有頂欄上的入口）
     // quiet：後台更新詞庫期間為 true，refreshChecks 只重新標色、不重新套用篩選（見 autoUpdate）。
     // 它是跨 await 的全局旗標：這段期間別處觸發的 refreshChecks（例如使用者改本地術語）同樣不會重新套用篩選，這是已知情況
     quiet: false,
@@ -919,6 +921,7 @@
       } catch (e) { fail('錯詞庫', e); }
       try {
         const data = await fetchJson(projectUrl(who));
+        if (S.proj === proj) setCheckUrl(data.checkUrl);
         const list = BC.dicts.termsFromJson(data.terms);
         const tags = Array.isArray(data.tags) ? data.tags.map(String) : [];
         if (S.proj === proj) {
@@ -939,7 +942,11 @@
     S.lastPull = Date.now();
     if (out.failed.length) console.error('詞庫更新失敗', out.failed.join('；'));
     // 項目非法的狀態：後台明確不認時記下，全部取到了才撤銷（之後只是連不上的話，維持原狀）
-    if (S.proj === proj && (out.denied || !out.failed.length)) S.denied = out.denied;
+    if (S.proj === proj && (out.denied || !out.failed.length)) {
+      S.denied = out.denied;
+      S.deniedAsks = out.denied ? S.deniedAsks + 1 : 0;
+      if (out.denied) setCheckUrl('');   // 之前認、現在不認了：去稿檢的入口也收起來
+    }
     return out;
   }
   /** 詞庫沒更新成功時給使用者看的那句話 */
@@ -947,24 +954,33 @@
 
   const termToast = (r) => '術語已更新：' + r.count + ' 條' + (r.changed ? '，其中 ' + r.changed + ' 條有變動' : '') + (r.affected ? '，影響已翻譯的 ' + r.affected + ' 行（可用篩選「術語有變動」查看）' : '');
 
-  const DENIED_RETRY_MS = 10 * 60 * 1000;   // 後台不認這個項目時，隔多久再問一次
+  /** 頂欄上去稿檢的入口：後台給了地址才有（後台返回的內容不輕信，只認 http 開頭的字符串） */
+  function setCheckUrl(url) {
+    S.checkUrl = typeof url === 'string' && /^https?:\/\//.test(url) ? url : '';
+    document.getElementById('btn-check').hidden = !S.checkUrl;
+  }
+  // 後台不認這個項目時，隔多久再問：逐步拉長，這幾次問完還是不認，就回到平常的間隔
+  const DENIED_RETRY_MS = [10, 30, 60].map((min) => min * 60 * 1000);
   /**
    * 在後台獲取最新的詞庫，不打斷正在進行的操作。
    * onOpen=true：加載稿件時的那一次，失敗要提示使用者、可以手動重試。
    * 其餘是定期更新：失敗就安靜地等下一個間隔，繼續用手上的版本。
    */
+  let autoBusy = 0;   // 正在跑的自動更新有幾輪
   async function autoUpdate(onOpen) {
     if (!S.proj) return;
     // 後台說不認這個項目時，隔得短一些再問：萬一只是後台偶然出了一次錯，正常的項目不能在「項目非法」上卡四個小時。
     // 界面上仍然不給重試（那是負責人定的），只是工具自己在後面多問幾次；真的不認就一直是這句
-    const gap = S.denied ? DENIED_RETRY_MS : UPDATE_MS;
-    if (onOpen !== true && S.lastPull && Date.now() - S.lastPull < gap) return;
+    const gap = DENIED_RETRY_MS[S.deniedAsks - 1] || UPDATE_MS;
+    // 定期的那種：上一輪還沒回來就不再發一輪（切走又切回頁簽時會碰上），不然被拒的次數會多算
+    if (onOpen !== true && (autoBusy || (S.lastPull && Date.now() - S.lastPull < gap))) return;
     const proj = S.proj;
     // 後台更新：詞庫變了只重新標色，不重新套用篩選，免得正在打字的行被篩掉。
     // 旗標要到下面整個更新（含多次等待網絡和文件）結束才放下，期間任何地方調用 refreshChecks 都受它影響
     S.quiet = true;
     let r;
-    try { r = await updateSources(); } catch (e) { console.error('詞庫更新失敗', e); r = { failed: [errText(e)], broken: true }; } finally { S.quiet = false; }
+    autoBusy++;
+    try { r = await updateSources(); } catch (e) { console.error('詞庫更新失敗', e); r = { failed: [errText(e)], broken: true }; } finally { S.quiet = false; autoBusy--; }
     if (S.proj !== proj) return;
     if (!r.failed.length) S.pullError = false;
     else if (onOpen === true) S.pullError = true;
@@ -1100,6 +1116,8 @@
       S.lastPull = 0;
       S.pullError = false;
       S.denied = false;
+      S.deniedAsks = 0;
+      setCheckUrl('');
       S.disk = newDisk(handle, granted);
       document.body.classList.add('has-proj');
       document.getElementById('proj-name').textContent = proj.name;
@@ -1942,9 +1960,11 @@
     on('btn-wd-old', () => D.projects());
     on('btn-wd-change', changeWorkDir);
     on('btn-wd-sync', () => D.syncGuide());
+    on('btn-wd-sync0', () => D.syncGuide());
     await wd.load();
     await paintWelcome();
     on('btn-projects', () => D.projects());
+    on('btn-check', () => { const who = remote(); if (who && S.checkUrl) window.open(S.checkUrl + '?project=' + encodeURIComponent(who.project), '_blank', 'noopener'); });
     on('btn-dicts', () => D.dicts());
     on('btn-tm', () => D.tm());
     document.getElementById('btn-tm').hidden = !BC.config.features.memory;
@@ -2005,8 +2025,8 @@
     // 切到後台或頁面即將關閉：立刻把手上的修改寫進瀏覽器備份（關頁面的瞬間來不及寫文件，靠這一份接住）
     document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); else autoUpdate(); });
     window.addEventListener('pagehide', () => { flush(); });
-    // 每 10 分鐘看一下距離上次獲取是否已滿間隔（只是本機判斷，不發請求）；電腦休眠後醒來也能及時補上
-    setInterval(autoUpdate, 10 * 60 * 1000);
+    // 每分鐘看一下距離上次獲取是否已滿間隔（只是本機判斷，不發請求）；電腦休眠後醒來也能及時補上
+    setInterval(autoUpdate, 60 * 1000);
     setInterval(() => { retrySave(); paintSaved(); }, RETRY_MS);   // 順便讓「幾分鐘前」跟著走
     // 記住最後所在的行（等表格自己先把「目前這一行」設好再讀）
     document.getElementById('grid').addEventListener('focusin', () => setTimeout(keepPlace, 0));
